@@ -19,6 +19,7 @@ export function makeServer(clockRef = null) {
     subs: [],              // push_subscriptions
     deletes: [],           // удаления подписок (для проверки «чужие не трогаем»)
     offline: false,        // true — все запросы падают, как без сети
+    noDayStartColumn: false, // true — база без миграции 20261124: settings.upsert падает на day_start_at
     calls: [],             // [{ name, at, args }]
     latency: 40,
     skewRef: clockRef || { skew: 0 },
@@ -148,7 +149,15 @@ export function makeServer(clockRef = null) {
               if (!same) S.touchChanged = (S.touchChanged || 0) + 1;
             }
           }
-          if (table === "settings") S.settings = Array.isArray(this._rows) ? this._rows[0] : this._rows;
+          if (table === "settings") {
+            const row = Array.isArray(this._rows) ? this._rows[0] : this._rows;
+            /* Старая база без миграции: PostgREST отвечает PGRST204 и
+               ничего не пишет. Нужно для проверки запасного пути. */
+            if (S.noDayStartColumn && row && Object.prototype.hasOwnProperty.call(row, "day_start_at")) {
+              return { error: { code: "PGRST204", message: "Could not find the 'day_start_at' column of 'settings' in the schema cache" } };
+            }
+            S.settings = row;
+          }
           if (table === "push_subscriptions") {
             const rows = Array.isArray(this._rows) ? this._rows : [this._rows];
             for (const r of rows) {

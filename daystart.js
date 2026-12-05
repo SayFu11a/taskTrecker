@@ -129,7 +129,11 @@ function renderStartCard() {
      дотикал до первой минуты, метка появляется сама, без перезагрузки.
      Сохранение здесь своё — save() не вызывается, правка идёт мимо него. */
   const noted = noteDayStart();
-  if (noted && noted.fresh) saveLocalOnly();
+  if (noted && noted.fresh) {
+    saveLocalOnly();
+    /* новая метка должна уехать на другие устройства сразу */
+    if (typeof syncSoon === "function") syncSoon();
+  }
 
   /* карточка про сегодня: в прошлых и будущих днях смотреть нечего */
   if (typeof selectedDate === "string" && selectedDate !== key) {

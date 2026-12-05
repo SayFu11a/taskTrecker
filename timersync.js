@@ -656,10 +656,34 @@ function srvElapsedMin() {
             leetcode: state.leetcode || [],
             namaz_on: state.namazOn !== false,
             gym: state.gym || {},
+            /* Метка «старт дня»: побеждает ранняя, обе стороны уже слиты. */
+            day_start_at: state.dayStartAt || {},
             updated_at: new Date().toISOString(),
           },
           { onConflict: "user_id" }
         );
+        /* Старая база без колонки day_start_at: повторяем без неё, чтобы
+           тренировки и достижения не остались несохранёнными. */
+        if (typeof isMissingDayStartColumn === "function" && isMissingDayStartColumn(error)) {
+          const retry = await sb.from("settings").upsert(
+            {
+              user_id: session.user.id,
+              week: state.week,
+              schedule_view: state.scheduleView,
+              achievements: state.achievements || {},
+              leetcode: state.leetcode || [],
+              namaz_on: state.namazOn !== false,
+              gym: state.gym || {},
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "user_id" }
+          );
+          if (!retry.error) {
+            if (typeof noteSettingsPushed === "function") noteSettingsPushed();
+            return;
+          }
+          console.warn("Настройки не ушли без day_start_at", retry.error);
+        }
         if (error) {
           console.warn("Настройки не ушли", error);
           lastAuthError = "Настройки не сохранились на сервере: " + (error.message || "ошибка");
@@ -699,7 +723,21 @@ function srvElapsedMin() {
         if (data.gym && typeof data.gym === "object" && !Array.isArray(data.gym)) {
           state.gym = mergeGym(state.gym || {}, data.gym);
         }
-        if (typeof noteSettingsPushed === "function") noteSettingsPushed();
+        /* Метка «старт дня»: побеждает ранняя. Свою более раннюю метку
+           досылаем — иначе сервер её так и не узнает. */
+        let dayStartLocalWon = false;
+        if (data.day_start_at && typeof data.day_start_at === "object" && !Array.isArray(data.day_start_at)) {
+          const r = mergeDayStartAt(state.dayStartAt || {}, data.day_start_at);
+          state.dayStartAt = r.merged;
+          dayStartLocalWon = r.localWon;
+        }
+        /* Наша метка раньше серверной — её надо дослать, и снимок
+           «уже отправлено» обновлять нельзя: иначе отправлять будет нечего. */
+        if (dayStartLocalWon) {
+          if (typeof syncSoon === "function") syncSoon();
+        } else if (typeof noteSettingsPushed === "function") {
+          noteSettingsPushed();
+        }
         saveLocalOnly();
         renderAll();
       } catch (e) {

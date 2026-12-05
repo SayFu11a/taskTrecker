@@ -305,6 +305,44 @@ function mergeGym(localGym, remoteGym) {
   return out;
 }
 
+/* Метки «старт дня» сливаются по каждой дате отдельно: побеждает РАННЯЯ.
+   Ранняя метка — это больше XP, поэтому «кто позже записал» тут не решает.
+   localWon = true, когда локальная метка раньше серверной или сервер этой
+   даты не знает: тогда сервер надо дослать, иначе правка не уедет.
+   Старые даты из обеих сторон остаются — ничего не теряем. */
+function mergeDayStartAt(local, remote) {
+  const a = local && typeof local === "object" ? local : {};
+  const b = remote && typeof remote === "object" ? remote : {};
+  const merged = {};
+  let localWon = false;
+
+  const time = (v) => {
+    const t = typeof v === "string" ? new Date(v).getTime() : NaN;
+    return Number.isFinite(t) ? t : null;
+  };
+
+  Object.keys(a).forEach((date) => {
+    const ta = time(a[date]);
+    const tb = time(b[date]);
+    if (ta === null) return; // мусор в локальной метке не отправляем и не теряем сервер
+    if (tb === null || ta <= tb) {
+      merged[date] = a[date];
+      if (tb === null || ta < tb) localWon = true;
+    } else {
+      merged[date] = b[date];
+    }
+  });
+
+  Object.keys(b).forEach((date) => {
+    if (merged[date]) return;
+    const tb = time(b[date]);
+    if (tb === null) return;
+    merged[date] = b[date];
+  });
+
+  return { merged, localWon };
+}
+
 function mergeDay(localDay, remoteDay, localAt, remoteAt) {
   const out = {};
   const local = localDay || {};
@@ -505,6 +543,7 @@ function settingsSnapshot() {
     leetcode: state.leetcode || [],
     namaz_on: state.namazOn !== false,
     gym: state.gym || {},
+    day_start_at: state.dayStartAt || {},
   });
 }
 
@@ -528,6 +567,18 @@ function noteSettingsPushed() {
   }
 }
 
+/* Сервер не знает колонку day_start_at: PostgREST отвечает PGRST204
+   («Could not find the ... column») или ругается текстом на schema cache.
+   Тогда отправляем настройки без неё — остальное должно доехать. */
+function isMissingDayStartColumn(error) {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const text = String(error.message || "") + " " + String(error.details || "") + " " + String(error.hint || "");
+  if (code === "PGRST204") return true;
+  if (!/day_start_at/i.test(text)) return false;
+  return /column|schema cache|does not exist|не существует/i.test(text);
+}
+
 async function pushSettings({ force = false } = {}) {
   if (!sb || !session) return;
   if (!force && settingsPushedBefore()) return;
@@ -543,10 +594,35 @@ async function pushSettings({ force = false } = {}) {
         namaz_on: state.namazOn !== false,
         /* Тренировки жили только в localStorage — на телефоне их не было. */
         gym: state.gym || {},
+        /* Метка «старт дня»: побеждает ранняя, поэтому обе стороны слиты. */
+        day_start_at: state.dayStartAt || {},
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id" }
     );
+    /* Колонки может ещё не быть (старая база). Настройки из-за одной
+       метки ломаться не должны: повторяем без неё. */
+    if (isMissingDayStartColumn(error)) {
+      const retry = await sb.from("settings").upsert(
+        {
+          user_id: session.user.id,
+          week: state.week,
+          schedule_view: state.scheduleView,
+          achievements: state.achievements || {},
+          leetcode: state.leetcode || [],
+          namaz: state.namaz || {},
+          namaz_on: state.namazOn !== false,
+          gym: state.gym || {},
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
+      if (!retry.error) {
+        noteSettingsPushed();
+        return;
+      }
+      console.warn("Настройки не ушли без day_start_at", retry.error);
+    }
     /* ошибку нельзя молча глотать: иначе «настройки не сохраняются» выглядит
        как будто всё в порядке */
     if (error) {
@@ -591,8 +667,23 @@ async function pullSettings() {
     if (data.gym && typeof data.gym === "object" && !Array.isArray(data.gym)) {
       state.gym = mergeGym(state.gym || {}, data.gym);
     }
-    /* то, что пришло с сервера, повторно отправлять не нужно */
-    noteSettingsPushed();
+    /* Метка «старт дня»: побеждает ранняя. Если наша раньше или сервер
+       этой даты не знает — метку надо дослать, иначе она не уедет. */
+    let dayStartLocalWon = false;
+    if (data.day_start_at && typeof data.day_start_at === "object" && !Array.isArray(data.day_start_at)) {
+      const r = mergeDayStartAt(state.dayStartAt || {}, data.day_start_at);
+      state.dayStartAt = r.merged;
+      dayStartLocalWon = r.localWon;
+    }
+    /* Наша метка раньше серверной (или сервер этой даты не знает) — её надо
+       дослать. Снимок «уже отправлено» здесь НЕ обновляем: иначе pushSettings
+       решит, что отправлять нечего, и метка останется только на устройстве. */
+    if (dayStartLocalWon) {
+      if (typeof syncSoon === "function") syncSoon();
+    } else {
+      /* то, что пришло с сервера, повторно отправлять не нужно */
+      noteSettingsPushed();
+    }
     saveLocalOnly();
     renderAll();
   } catch (e) {
