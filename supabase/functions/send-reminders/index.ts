@@ -4,6 +4,13 @@
 // находит текущий блок, проверяет в базе, у кого этот блок ещё НЕ отмечен,
 // и шлёт push только им. Мёртвые подписки (404/410) удаляет.
 //
+// Кроме блоков есть два «слоя дня» (SPECIAL_SLOTS): утренний «Старт дня» 09:00–10:00
+// и вечерний «Итоги дня» 18:00–19:00. Их текст зависит от настроек человека
+// (settings.day_plan), поэтому настройки читаются одним запросом по всем подписчикам.
+// Для проверки в любое время ?dry=1&at=HH:MM подменяет «сейчас» по МСК.
+// preview (готовый текст пуша) отдаётся только по секрету крона: в утреннем
+// слоте лежит план человека, а dry доступен без токена.
+//
 // verify_jwt = false: шлюз Supabase пропускает запрос, а проверка стоит внутри.
 //   крон     — Authorization: Bearer <PUSH_CRON_SECRET> (секрет продублирован в Vault);
 //   человек  — кнопка «Проверить» в трекере, его access token;
@@ -32,6 +39,23 @@ const SLOTS = [
   { from: "16:30", to: "17:00", block: "news", title: "📡 Новости Frontend", body: "15–20 минут — и всё." },
   { from: "17:00", to: "18:00", block: "review", title: "🔁 Повторение / проект", body: "Своя практика закрепляет лучше конспектов." },
 ];
+
+/* «Слои дня»: не блоки расписания, а два напоминания про сам день.
+   Текст у них зависит от человека (план на завтра), поэтому body здесь — запасной:
+   его подменяет bodyFor() в зависимости от settings.day_plan.
+   Правила общие: только первый тик, один раз в день (reminder_log), не в воскресенье. */
+const SPECIAL_SLOTS = [
+  { from: "09:00", to: "10:00", block: "start-day", kind: "start" },
+  { from: "18:00", to: "19:00", block: "evening-plan", kind: "evening" },
+] as const;
+
+const SPECIAL_TITLES: Record<string, string> = {
+  "start-day": "🌅 Старт дня",
+  "evening-plan": "🌙 Итоги дня",
+};
+
+const START_FALLBACK_BODY = "Начни с таймера: до 10:00 бонус +15 XP";
+const EVENING_BODY = "Запиши главное на завтра: до 21:00 бонус +10 XP";
 
 const TEST_SLOT = {
   from: "test",
@@ -74,6 +98,39 @@ function runningMinutes(rec: unknown): number {
   const ts = new Date(startedAt).getTime();
   if (!Number.isFinite(ts)) return 0;
   return Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+}
+
+/* ─────────── слои дня: план и минуты ─────────── */
+
+type DayPlan = Record<string, { text?: string; block?: string; at?: string; editedAt?: string } | null>;
+
+/* Ключ дня по Москве (UTC+3): в базе days.date — дата по МСК, план — тоже. */
+function mskDateKey(ms: number): string {
+  const d = new Date(ms + TZ_OFFSET_MIN * 60_000);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+/* Вчерашний ключ по МСК: план, записанный вчера, — это план на сегодня. */
+function mskYesterdayKey(ms: number): string {
+  return mskDateKey(ms - 24 * 60 * 60_000);
+}
+
+/* Есть ли за день текст плана (остатки старого формата не в счёт). */
+function planText(plan: unknown, dateKey: string): string {
+  if (!plan || typeof plan !== "object") return "";
+  const rec = (plan as DayPlan)[dateKey];
+  const text = rec && typeof rec.text === "string" ? rec.text.trim() : "";
+  return text.length >= 3 ? text : "";
+}
+
+/* Минуты за день по всем блокам: только записи с min > 0 (старый формат — число). */
+function dayHasMinutes(hours: unknown): boolean {
+  if (!hours || typeof hours !== "object") return false;
+  for (const rec of Object.values(hours as Record<string, unknown>)) {
+    if (minutesOfRecord(rec) > 0) return true;
+    if (timerRunning(rec)) return true;
+  }
+  return false;
 }
 
 const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
@@ -125,6 +182,12 @@ Deno.serve(async (req) => {
   const isTest = url.searchParams.get("test") === "1";
   const force = url.searchParams.get("force") === "1";
   const slotParam = url.searchParams.get("slot");
+  /* ?dry=1&at=HH:MM — «сейчас» подменяется по МСК, чтобы проверять слоты
+     в любое время. Только диагностика: send без dry с at не работает. */
+  const atParam = dry ? parseAt(url.searchParams.get("at")) : null;
+  if (dry && url.searchParams.get("at") && atParam === null) {
+    return json({ error: "at должен быть в виде HH:MM по МСК" }, 400);
+  }
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
@@ -154,11 +217,11 @@ Deno.serve(async (req) => {
     return json({ error: "принудительная отправка — только по секрету крона" }, 403);
   }
 
-  /* Московское «сейчас» */
+  /* Московское «сейчас»: либо настоящее, либо подменённое через at=HH:MM (dry). */
   const nowMsk = new Date(Date.now() + TZ_OFFSET_MIN * 60_000);
-  const mins = nowMsk.getUTCHours() * 60 + nowMsk.getUTCMinutes();
+  const mins = atParam ?? nowMsk.getUTCHours() * 60 + nowMsk.getUTCMinutes();
   const weekday = (nowMsk.getUTCDay() + 6) % 7;
-  const dateKey = `${nowMsk.getUTCFullYear()}-${pad(nowMsk.getUTCMonth() + 1)}-${pad(nowMsk.getUTCDate())}`;
+  const dateKey = mskDateKey(Date.now());
 
   /* Воскресенье — выходной (ручной прогон и тест — можно) */
   if (weekday === 6 && !isTest && !dry && !force) return json({ sent: 0, reason: "воскресенье" });
@@ -166,9 +229,14 @@ Deno.serve(async (req) => {
   /* Напоминание — только в ПЕРВОМ тике блока (минуты в [from, from+15)),
      иначе крон (раз в 15 минут) слал одно и то же на каждом тике, пока блок не набран.
      Вместе с журналом reminder_log это даёт «одно напоминание на блок». */
+  /* Сначала блоки расписания, потом слои дня: интервалы не пересекаются
+     (09:00–10:00 и 18:00–19:00 свободны от блоков), порядок — на всякий случай. */
+  const spec = isTest ? null : SPECIAL_SLOTS.find((s) => mins >= minutesOf(s.from) && mins < minutesOf(s.to));
+
   let slot = isTest
     ? TEST_SLOT
-    : SLOTS.find((s) => mins >= minutesOf(s.from) && mins < minutesOf(s.to));
+    : SLOTS.find((s) => mins >= minutesOf(s.from) && mins < minutesOf(s.to))
+      ?? (spec ? { from: spec.from, to: spec.to, block: spec.block, title: SPECIAL_TITLES[spec.block], body: "" } : undefined);
 
   if (!isTest && slot && !force && !isFirstTick(mins, slot.from)) {
     return json({ sent: 0, reason: "не первый тик блока", slot: slot.from, mins });
@@ -191,10 +259,37 @@ Deno.serve(async (req) => {
     return json({ error: "нет подписки на этом устройстве — сначала включи уведомления" }, 409);
   }
 
+  /* Текст для слоёв дня берём из настроек, а для блоков он уже в SLOTS. */
+  const specForBody = !isTest && slot.block !== "__test__" && !SLOTS.some((s) => s.block === slot.block)
+    ? SPECIAL_SLOTS.find((s) => s.block === slot.block)
+    : undefined;
+
   /* Кому напоминание уже не нужно: блок отмечен */
   const skip = new Set<string>();
   const ids = [...new Set((subs ?? []).map((r) => r.user_id as string))];
-  if (ids.length && slot.block !== "__test__") {
+
+  /* Настройки — ОДНИМ запросом по всем подписчикам: нужны day_plan для слоёв дня,
+     а на человека отдельный запрос в цикле — это N+1 и лишний расход квоты. */
+  const settingsById = new Map<string, { day_plan?: unknown }>();
+  if (ids.length && specForBody) {
+    const { data: settingsRows } = await supabase
+      .from("settings")
+      .select("user_id, day_plan")
+      .in("user_id", ids);
+    for (const row of settingsRows ?? []) settingsById.set(row.user_id as string, row);
+  }
+
+  /* Тело push: у утреннего слота — план на сегодня (если записан вчера), иначе
+     призыв начать с таймера; у вечернего — призыв записать план. */
+  const bodyFor = (userId: string): string => {
+    if (!specForBody) return slot.body;
+    if (specForBody.kind === "evening") return EVENING_BODY;
+    const plan = settingsById.get(userId)?.day_plan;
+    const text = planText(plan, mskYesterdayKey(Date.now()));
+    return text ? `Главное сегодня: ${text}` : START_FALLBACK_BODY;
+  };
+
+  if (ids.length && slot.block !== "__test__" && !specForBody) {
     /* Читаем минуты (hours), а не старые уровни (blocks): трекер пишет время.
        Блок считаем сделанным, если минут набралось хотя бы на его «минимум».
        Идущий таймер тоже считается — прибавляем его минуты к записанным. */
@@ -215,6 +310,28 @@ Deno.serve(async (req) => {
     }
   }
 
+  /* Слои дня: кому не нужно.
+     — утро: уже были минуты (или идёт таймер) — напоминать «старт» поздно;
+     — вечер: на завтра план уже записан (в settings.day_plan за сегодня).
+     Время записи плана не смотрим: запись могла прийти с другого устройства,
+     и «в 19:05 уже поздно» — не наше дело, важно что план есть. */
+  if (ids.length && specForBody) {
+    if (specForBody.kind === "start") {
+      const { data: days } = await supabase
+        .from("days")
+        .select("user_id, hours")
+        .eq("date", dateKey)
+        .in("user_id", ids);
+      for (const row of days ?? []) {
+        if (dayHasMinutes(row.hours)) skip.add(row.user_id as string);
+      }
+    } else {
+      for (const uid of ids) {
+        if (planText(settingsById.get(uid)?.day_plan, dateKey)) skip.add(uid);
+      }
+    }
+  }
+
   /* Один раз за блок: в reminder_log пишем (пользователь, дата, блок),
      повторная отправка в тот же блок в тот же день не делается.
      force=1 (ручной прогон) журнал игнорирует. */
@@ -231,14 +348,32 @@ Deno.serve(async (req) => {
   const targets = (subs ?? []).filter((r) => !skip.has(r.user_id as string));
 
   if (dry) {
-    return json({
+    const base = {
       dry: true,
       date: dateKey,
       mins,
+      at: atParam !== null ? url.searchParams.get("at") : null,
       slot: slot.from,
+      block: slot.block,
       subscriptions: (subs ?? []).length,
       wouldSend: targets.length,
       skippedAlreadyDone: skip.size,
+    };
+
+    /* preview — готовый текст пуша для первых получателей. ТОЛЬКО по секрету
+       крона: у утреннего слота в тексте лежит план человека («Главное сегодня:
+       …»), а функция публичная (verify_jwt = false) и её адрес виден в sync.js.
+       Анонимный dry остаётся диагностикой: счётчики, без текстов и без user_id.
+       Внутри preview тоже нет user_id — только порядковый номер. */
+    if (!isCron) return json(base);
+
+    return json({
+      ...base,
+      preview: targets.slice(0, 5).map((r, i) => ({
+        n: i + 1,
+        title: slot.title,
+        body: bodyFor(r.user_id as string),
+      })),
     });
   }
 
@@ -253,7 +388,7 @@ Deno.serve(async (req) => {
     try {
       await webpush.sendNotification(
         row.subscription as never,
-        JSON.stringify({ title: slot.title, body: slot.body, tag: `vp-${slot.from}`, url: "./" })
+        JSON.stringify({ title: slot.title, body: bodyFor(row.user_id as string), tag: `vp-${slot.from}`, url: "./" })
       );
       sent++;
       sentTo.add(key);
@@ -283,6 +418,17 @@ Deno.serve(async (req) => {
 
   return json({ sent, removed, slot: slot.from, date: dateKey, failures });
 });
+
+/* ?at=HH:MM → минуты от полуночи. null — если строка не время. */
+function parseAt(raw: string | null): number | null {
+  if (!raw) return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {

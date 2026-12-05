@@ -140,6 +140,56 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     eq(w.eval("__vpLevels.computeXp().stats.plans"), 1, "план не посчитан в статистике");
   });
 
+  /* ═══════════ §4б. КОРОТКИЙ ПЛАН НЕ ПИШЕТСЯ ═══════════ */
+
+  test("вечерний план: короче 3 символов не записывается и говорит, что написать", async () => {
+    const { w } = await boot();
+    setClock(w, 19, 0);
+    await sleep(40);
+    giveMinutes(w);
+    w.eval("renderEveningCard()");
+    await sleep(40);
+
+    /* Собираем тосты, чтобы увидеть, что человеку сказали. */
+    w.eval(`(function(){
+      window.__toasts = [];
+      const real = window.toast;
+      window.toast = function (msg) { window.__toasts.push(String(msg)); if (typeof real === "function") return real.apply(this, arguments); };
+    })()`);
+
+    const save = (text) => {
+      w.eval(`(function(){
+        window.__toasts = [];
+        const i = document.getElementById("planInput");
+        if (i) i.value = ${JSON.stringify(text)};
+        const btn = document.querySelector("[data-plan-save]");
+        if (btn) btn.click();
+      })()`);
+    };
+
+    /* Пусто, один символ, два символа — не план. */
+    for (const bad of ["", "о", "ок", "   ", "ок ", "\n\n"]) {
+      w.eval("state.dayPlan = {}");
+      save(bad);
+      await sleep(40);
+      eq(w.eval("Object.keys(state.dayPlan).length"), 0, `записался план из «${bad}»`);
+      eq(w.eval("__toasts.join('|')"), "Напиши главное на завтра", `нет тоста на «${bad}»`);
+    }
+
+    /* Ровно три символа — уже план. */
+    save("три");
+    await sleep(60);
+    eq(w.eval("Object.keys(state.dayPlan).length"), 1, "план из трёх символов не записался");
+    eq(w.eval(`state.dayPlan[todayKey()].text`), "три", "записался не тот текст");
+    eq(w.eval("__toasts.join('|')"), "План на завтра записан", "нет подтверждения записи");
+
+    /* Края обрезаются: « ок » — это два символа, не план. */
+    w.eval("state.dayPlan = {}");
+    save("  ок  ");
+    await sleep(40);
+    eq(w.eval("Object.keys(state.dayPlan).length"), 0, "пробелы засчитались за символы");
+  });
+
   /* ═══════════ §5. СЛИЯНИЕ ═══════════ */
 
   test("вечерний план: mergeDayPlan — ранний at, текст по позднему editedAt, localWon", async () => {
@@ -186,6 +236,10 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     const { w } = await boot();
     setClock(w, 9, 0);
     await sleep(40);
+    /* Часы сдвинули — карточку надо перерисовать: иначе в кнопке останется
+       блок, который расписание давало в настоящий момент запуска теста. */
+    w.eval("renderStartCard()");
+    await sleep(60);
 
     /* Плана нет — работает обычное расписание. */
     const card = w.document.getElementById("startCard");
@@ -193,12 +247,16 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     const bySchedule = card.querySelector("[data-start-timer]");
     ok(bySchedule, "нет кнопки таймера");
     const scheduleBlock = bySchedule.dataset.startTimer;
+    ok(scheduleBlock, "кнопка без блока");
 
-    /* Вчера записали план с другим блоком. */
+    /* Вчера записали план с ДРУГИМ блоком — какой блок даёт расписание,
+       зависит от часа, поэтому берём первый не совпадающий. */
+    const planBlock = w.eval(`BLOCKS.map((b) => b.id).find((id) => id !== ${JSON.stringify(scheduleBlock)})`);
+    ok(planBlock && planBlock !== scheduleBlock, "нет блока, отличного от расписания");
     const yesterday = w.eval("shiftDay(todayKey(), -1)");
     w.eval(`state.dayPlan[${JSON.stringify(yesterday)}] = {
       text: "разобрать две задачи",
-      block: "leetcode",
+      block: ${JSON.stringify(planBlock)},
       at: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
       editedAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
     }`);
@@ -211,13 +269,15 @@ export function register({ test, eq, ok, boot, sleep, read }) {
 
     const btn = card.querySelector("[data-start-timer]");
     ok(btn, "нет кнопки таймера с планом");
-    ok(scheduleBlock !== "leetcode", "расписание и так указывает на leetcode — тест ничего не проверяет");
-    eq(btn.dataset.startTimer, "leetcode", "кнопка не взяла блок из плана");
+    eq(btn.dataset.startTimer, planBlock, "кнопка не взяла блок из плана");
 
-    /* Кнопка запускает именно блок из плана. */
+    /* Кнопка запускает именно блок из плана, а не блок расписания. */
     btn.click();
     await sleep(250);
-    eq(w.eval(`Boolean(timerFor(todayKey(), "leetcode"))`), true, "таймер не запустился по блоку из плана");
+    eq(w.eval(`Boolean(timerFor(todayKey(), ${JSON.stringify(planBlock)}))`), true,
+      "таймер не запустился по блоку из плана");
+    eq(w.eval(`Boolean(timerFor(todayKey(), ${JSON.stringify(scheduleBlock)}))`), false,
+      "запустился блок расписания вместо плана");
     eq(w.eval("runningTimers().length"), 1, "запустилось больше одного таймера");
   });
 

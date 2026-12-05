@@ -35,11 +35,16 @@ function planForToday() {
   return { date: yesterday, ...rec };
 }
 
+/* Короче этого план не записываем: «ок», «да» и случайный символ — не план. */
+const DAY_PLAN_MIN = 3;
+
 /* Записать (или переписать) план на завтра. at пишется один раз —
    именно по нему считается бонус, поэтому вторая запись его не двигает. */
 function writeDayPlan(text, blockId) {
   const t = String(text || "").trim().slice(0, 120);
-  if (!t) return null;
+  /* Меньше DAY_PLAN_MIN символов — не план: возвращаем null, интерфейс скажет,
+     что написать, а бонус ночью за такую строку не начислится. */
+  if (t.length < DAY_PLAN_MIN) return null;
   const key = todayKey();
   const st = dayPlanState();
   const now = planNow();
@@ -95,7 +100,7 @@ function eveningCardRoot() {
     const select = document.getElementById("planBlock");
     const rec = writeDayPlan(input ? input.value : "", select ? select.value : "");
     if (!rec) {
-      if (typeof toast === "function") toast("Напиши главное на завтра одной строкой");
+      if (typeof toast === "function") toast("Напиши главное на завтра");
       return;
     }
     renderEveningCard();
