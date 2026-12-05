@@ -29,6 +29,7 @@ create table if not exists public.settings (
   gym           jsonb       not null default '{}'::jsonb,
   day_start_at  jsonb       not null default '{}'::jsonb,
   rewards       jsonb       not null default '{}'::jsonb,
+  day_plan      jsonb       not null default '{}'::jsonb,
   updated_at    timestamptz not null default now()
 );
 
@@ -40,6 +41,8 @@ alter table public.settings add column if not exists gym      jsonb   not null d
 alter table public.settings add column if not exists day_start_at jsonb not null default '{}'::jsonb;
 -- Награды из сундука: список, время правки списка и открытые дни.
 alter table public.settings add column if not exists rewards       jsonb not null default '{}'::jsonb;
+-- План на завтра: { "день записи": { text, block, at, editedAt } }.
+alter table public.settings add column if not exists day_plan      jsonb not null default '{}'::jsonb;
 
 -- ─────────── подписки на push ───────────
 create table if not exists public.push_subscriptions (

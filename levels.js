@@ -82,11 +82,11 @@
 
   /* ═════════════ подсчёт XP из данных приложения ═════════════ */
 
-  const PART_KEYS = ["time", "start", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
+  const PART_KEYS = ["time", "start", "plan", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
 
   function computeXp() {
-    const parts = { time: 0, start: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
-    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0, starts: 0 };
+    const parts = { time: 0, start: 0, plan: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
+    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0, starts: 0, plans: 0 };
     const byDay = {}; // дата → XP из «датированных» источников (тренировки без даты)
 
     const add = (part, date, value) => {
@@ -115,6 +115,15 @@
       if (startBonus) {
         add("start", date, startBonus);
         stats.starts++;
+      }
+
+      /* План на завтра: бонус за то, что день закрыт планом, а не брошен.
+         Считается по первой записи (at) — переписывание бонус не растит. */
+      const planAtIso = (state.dayPlan || {})[date] ? state.dayPlan[date].at : null;
+      const planBonus = planAtIso ? eveningBonusFor(planAtIso) : 0;
+      if (planBonus) {
+        add("plan", date, planBonus);
+        stats.plans++;
       }
 
       BLOCKS.forEach((b) => {
@@ -369,6 +378,8 @@
       ["⏱", "Время работы", `${String(RULES.perMinute).replace(".", ",")} XP за минуту (${RULES.perMinute * 60} XP в час)`],
       /* Окна перебираем из data.js: поменяли время или XP — текст сам подтянется. */
       ["🌅", "Старт дня", `${START_WINDOWS.map((w) => `до ${w.until} +${w.xp} XP`).join(" · ")} · позже 0 (нужна хотя бы минута работы)`],
+      /* Окна перебираем из data.js: поменяли время или XP — текст подтянется. */
+      ["🌙", "Вечерний план", `${EVENING_WINDOWS.map((w) => `до ${w.until} +${w.xp} XP`).join(" · ")} · позже 0 (нужна хотя бы минута работы)`],
       ["🧱", "Блок дня", `минимум +${RULES.block.min} · норма +${RULES.block.norm} · максимум +${RULES.block.max} (за каждый блок, не суммируется)`],
       ["✅", "День закрыт", `+${RULES.dayClosed} XP, когда выполнен режим дня (плохой, обычный, хороший)`],
       ["🕌", "Намаз", `+${RULES.namaz} XP за каждый, +${RULES.namazAll} XP за все пять в день`],
@@ -388,6 +399,7 @@
   const PART_META = [
     { k: "time", icon: "⏱", title: "Время работы", hint: (s) => (s.minutes ? fmtMinutes(s.minutes) : "пока нет") },
     { k: "start", icon: "🌅", title: "Старт дня", hint: (s) => `${s.starts} ${plural(s.starts, "ранний старт", "ранних старта", "ранних стартов")}` },
+    { k: "plan", icon: "🌙", title: "Вечерний план", hint: (s) => `${s.plans} ${plural(s.plans, "план записан", "плана записано", "планов записано")}` },
     { k: "blocks", icon: "🧱", title: "Закрытые блоки", hint: (s) => `${s.blocks} ${plural(s.blocks, "блок", "блока", "блоков")}` },
     { k: "days", icon: "✅", title: "Закрытые дни", hint: (s) => `${s.days} ${plural(s.days, "день", "дня", "дней")}` },
     { k: "namaz", icon: "🕌", title: "Намаз", hint: (s) => `${s.namaz} отметок` },
@@ -525,6 +537,7 @@
   const PART_LABEL = {
     time: "время",
     start: "старт дня",
+    plan: "вечерний план",
     blocks: "блок закрыт",
     days: "день закрыт",
     namaz: "намаз",

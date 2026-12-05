@@ -2386,3 +2386,122 @@ input::placeholder { color: #626880; }
   .chest-main { flex-wrap: wrap; }
   .chest-btn { width: 100%; }
 }
+
+/* ── Итоги дня и план на завтра ──────────────────────────────────────
+   Вечерняя карточка на «Дне». Спокойнее сундука: это про «оглянуться»
+   и решить, с чего начать завтра. */
+
+.evening-card {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  background: linear-gradient(160deg, rgba(124, 108, 255, 0.09), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(124, 108, 255, 0.24);
+  border-radius: 18px;
+  margin-bottom: 16px;
+}
+
+/* Иначе display: grid перебивает hidden */
+.evening-card[hidden] { display: none; }
+
+.evening-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: linear-gradient(var(--accent-2), rgba(124, 108, 255, 0.15));
+}
+
+.evening-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.evening-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cfd4e2;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.evening-time {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.evening-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: #b9bfd0;
+}
+.evening-stat b { color: var(--text); }
+.evening-stat + .evening-stat { border-left: 1px solid var(--line); padding-left: 16px; }
+
+.evening-plan { display: grid; gap: 8px; }
+.evening-label {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.evening-input {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 14px;
+}
+.evening-input:focus { outline: none; border-color: var(--accent-2); }
+
+.evening-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.evening-select {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.evening-btn { width: auto; height: 34px; padding: 0 14px; font-size: 13px; white-space: nowrap; }
+.evening-note { font-size: 12px; color: var(--muted); }
+
+/* План на сегодня в карточке «Старт дня». */
+.start-plan {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #cfd4e2;
+  padding: 6px 9px;
+  border-left: 2px solid var(--accent-2);
+  background: rgba(124, 108, 255, 0.10);
+  border-radius: 0 8px 8px 0;
+}
+.start-plan b { color: var(--text); }
+
+@media (max-width: 620px) {
+  .evening-card { padding: 14px 15px; }
+  .evening-stat + .evening-stat { border-left: 0; padding-left: 0; }
+  .evening-btn { width: 100%; }
+}

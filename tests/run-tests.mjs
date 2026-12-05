@@ -504,6 +504,11 @@ dayStartSyncSuite.register({ test, eq, ok, boot, sleep, read });
 const chestSuite = await import("./chest-tests.mjs");
 chestSuite.register({ test, eq, ok, boot, sleep, read });
 
+/* ═══════════ 8. ВЕЧЕРНИЕ ИТОГИ И ПЛАН НА ЗАВТРА ═══════════ */
+
+const eveningSuite = await import("./evening-tests.mjs");
+eveningSuite.register({ test, eq, ok, boot, sleep, read });
+
 /* ─────────── запуск ─────────── */
 (async () => {
   /* ONLY=3,13 — прогнать только эти тесты (отладка); без переменной идут все */

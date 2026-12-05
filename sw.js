@@ -1,7 +1,7 @@
 /* Service worker: офлайн-кэш + приём push.
    Без сборки и зависимостей — файлы сайта кэшируются как есть. */
 
-const VERSION = "vp-tracker-v47";
+const VERSION = "vp-tracker-v48";
 const SHELL = [
   "./",
   "./index.html",
@@ -13,6 +13,7 @@ const SHELL = [
   "./levels.js",
   "./daystart.js",
   "./chest.js",
+  "./evening.js",
   "./levels.css",
   "./glass.css",
   "./glass.js",

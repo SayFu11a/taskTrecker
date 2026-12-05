@@ -561,3 +561,30 @@ function rewardForDay(dateKey, items) {
   const pickHash = rewardsHash("pick|" + dateKey + "|" + salt + "|" + poolTag);
   return ordered[pickHash % ordered.length] || null;
 }
+
+/* ── Вечерние итоги и план на завтра ────────────────────────────────
+   С 18:00 на «Дне» появляется карточка «Итоги дня»: короткая сводка
+   и одна строка плана на завтра. План пишется бонусным окном:
+   записал до 21:00 — +10, до 23:00 — +5, позже — 0.
+   Переписывание плана бонус не увеличивает: он считается по первой записи. */
+const EVENING_FROM = "18:00";
+
+const EVENING_WINDOWS = [
+  { until: "21:00", xp: 10 },
+  { until: "23:00", xp: 5 },
+];
+
+/* Чистая функция: ISO первой записи плана → XP. Без state и document.
+   Границы те же, что у старта дня: окно закрывается «строго до». */
+function eveningBonusFor(iso) {
+  if (typeof iso !== "string" || !iso.trim()) return 0;
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  const d = new Date(ts);
+  const mins = d.getHours() * 60 + d.getMinutes();
+  for (const w of EVENING_WINDOWS) {
+    const [h, m] = w.until.split(":").map(Number);
+    if (mins < h * 60 + m) return w.xp;
+  }
+  return 0;
+}

@@ -115,6 +115,10 @@ function startCardRoot() {
 
 /* Блок для кнопки таймера: то, что сейчас по расписанию, иначе первый блок. */
 function startCardBlock(key) {
+  /* Утром важнее план на сегодня: человек вчера решил, с чего начать.
+     Нет плана или в нём нет блока — работает обычное расписание. */
+  const plan = typeof planForToday === "function" ? planForToday() : null;
+  if (plan && plan.block) return plan.block;
   const info = typeof slotNow === "function" ? slotNow(new Date(), key) : null;
   const id = info && info.slot && info.slot.block;
   return id || (typeof BLOCKS !== "undefined" && BLOCKS[0] ? BLOCKS[0].id : null);
@@ -176,6 +180,12 @@ function startCardHTML(key) {
     timerBtn = `<button class="ghost-btn start-btn" data-start-timer="${blockId}">▶ Таймер · ${block ? block.name : blockName(blockId)}</button>`;
   }
 
+  /* План на сегодня, записанный вчера: показываем в любом состоянии. */
+  const plan = typeof planForToday === "function" ? planForToday() : null;
+  const planLine = plan
+    ? `<div class="start-plan">Главное сегодня: <b>${escapeHtml(plan.text)}</b></div>`
+    : "";
+
   if (marked) {
     const bonus = startBonusFor(marked);
     const at = new Date(marked);
@@ -189,6 +199,7 @@ function startCardHTML(key) {
         <div class="start-icon">✅</div>
         <div class="start-text">
           <div class="start-title">День начат в ${time}</div>
+          ${planLine}
           <div class="start-sub">${bonus ? "Бонус за ранний старт: +" + bonus + " XP. Он уже в счёте." : "Бонус за ранний старт сегодня не положен — но день идёт."}</div>
         </div>
         ${timerBtn}
@@ -206,6 +217,7 @@ function startCardHTML(key) {
         <div class="start-icon">🌤️</div>
         <div class="start-text">
           <div class="start-title">Бонус за ранний старт уже не получить</div>
+          ${planLine}
           <div class="start-sub">Было: ${startWindowsText()}. Начни сейчас — день всё равно идёт.</div>
         </div>
         ${timerBtn}
@@ -221,6 +233,7 @@ function startCardHTML(key) {
       <div class="start-icon">☀️</div>
       <div class="start-text">
         <div class="start-title">Начни до ${left.until} — +${left.xp} XP</div>
+        ${planLine}
         <div class="start-sub">Старт — это минута работы: минуты блока или идущий таймер. Бонус начисляется один раз.</div>
       </div>
       ${timerBtn}
