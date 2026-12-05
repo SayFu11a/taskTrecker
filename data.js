@@ -481,6 +481,9 @@ const START_WINDOWS = [
 
 /* Чистая функция: ISO-время старта → XP. Без доступа к state и document. */
 function startBonusFor(iso) {
+  /* Только настоящая строка с временем. null и пустая строка дали бы
+     эпоху (00:00 1970 года) и «щедрый» бонус за мусор. */
+  if (typeof iso !== "string" || !iso.trim()) return 0;
   const ts = new Date(iso).getTime();
   if (!Number.isFinite(ts)) return 0;
   const d = new Date(ts);
