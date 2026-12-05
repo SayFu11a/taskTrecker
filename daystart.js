@@ -36,22 +36,34 @@ function startWindowsText() {
    утром, не должен превращаться в вечерний старт. */
 function dayStartMoment(key) {
   const day = (state.hours || {})[key] || {};
+  const now = Date.now();
+
+  /* Рамки дня: метка не может быть раньше 00:00 этого дня и позже «сейчас».
+     Отметки с сервера бывают впереди — в будущее метку не пускаем. */
+  const dayBegin = dateOf(key).getTime();
+  const clamp = (t) => Math.min(Math.max(t, dayBegin), now);
+
+  /* Только блоки, где была работа: записанные минуты или идущий таймер.
+     Пустые попытки (запуск и стоп до минуты, «+15» и сразу «−15») сюда
+     не попадают, иначе метка сдвигалась бы на них. stoppedAt не смотрим
+     вообще: это след попытки, а не работы. */
   const marks = [];
-  const pushIso = (iso) => {
-    const t = new Date(iso).getTime();
-    if (Number.isFinite(t)) marks.push(t);
-  };
   Object.keys(day).forEach((id) => {
     const rec = blockRecord(key, id);
-    if (rec.timer && rec.timer.startedAt) pushIso(rec.timer.startedAt);
-    if (rec.stoppedAt) pushIso(rec.stoppedAt);
-    if (rec.minAt) marks.push(Number(rec.minAt));
+    if (rec.timer && rec.timer.startedAt) {
+      const started = new Date(rec.timer.startedAt).getTime();
+      if (Number.isFinite(started)) marks.push(clamp(started));
+      return;
+    }
+    if (!(rec.min > 0)) return;
+    /* Минуты записаны в minAt, но работа шла до него: отступаем на
+       накопленное время. Так «+60 мин в 15:00» не превращается в
+       «старт в 15:00», если на самом деле работа началась в 14:00. */
+    if (rec.minAt) marks.push(clamp(Number(rec.minAt) - rec.min * 60000));
   });
-  const now = Date.now();
-  /* Отметки с сервера бывают впереди — в будущее метку не пускаем. */
-  const past = marks.filter((t) => Number.isFinite(t) && t <= now);
-  if (!past.length) return null;
-  return new Date(Math.min(...past)).toISOString();
+
+  if (!marks.length) return null;
+  return new Date(Math.min(...marks)).toISOString();
 }
 
 /* Поставить метку «старт дня» для сегодняшнего дня.

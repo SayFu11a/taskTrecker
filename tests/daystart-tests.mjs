@@ -137,14 +137,15 @@ export function register({ test, eq, ok, boot, sleep, read }) {
        где сейчас ночь, лежало бы в будущем и тест зависел бы от часа запуска. */
     setClock(w, 19, 0);
     await sleep(40);
-    /* День, где минуты записаны утром, а метки ещё нет — так выглядит
-       устройство, обновившее сайт после утренней работы. */
-    const morning = w.eval(`(function(){
-      const d = new Date(); d.setHours(7, 40, 0, 0);
+    /* День, где 45 минут записаны в 08:25, а метки ещё нет — так выглядит
+       устройство, обновившее сайт после утренней работы. Работа началась
+       за 45 минут до записи, то есть в 07:40. */
+    const recorded = w.eval(`(function(){
+      const d = new Date(); d.setHours(8, 25, 0, 0);
       return d.toISOString();
     })()`);
     w.eval(`(function(){
-      state.hours[${JSON.stringify(key)}] = { ulbi: { min: 45, minAt: new Date(${JSON.stringify(morning)}).getTime() } };
+      state.hours[${JSON.stringify(key)}] = { ulbi: { min: 45, minAt: new Date(${JSON.stringify(recorded)}).getTime() } };
       state.dayStartAt = {};
     })()`);
     w.eval("save()");
@@ -154,6 +155,67 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     ok(stamp, "метка не появилась при уже накопленных минутах");
     eq(w.eval(`new Date(state.dayStartAt[todayKey()]).getHours()`), 7, "метка ушла на вечер вместо утра");
     eq(w.eval(`startBonusFor(state.dayStartAt[todayKey()])`), 15, "утренняя работа не дала бонус");
+  });
+
+  /* ═══════════ §5б. ПУСТЫЕ ПОПЫТКИ НЕ ДВИГАЮТ МЕТКУ ═══════════ */
+
+  test("старт дня: пустой запуск таймера в 09:50 не сдвигает метку, реальная работа в 14:00 — да", async () => {
+    const { w } = await boot();
+    const key = w.eval("todayKey()");
+
+    /* 09:50 — запуск и стоп через 30 секунд: работы не было. */
+    setClock(w, 9, 50);
+    await sleep(40);
+    w.eval('startTimer("jobs")');
+    await sleep(80);
+    w.__advance(30 * 1000);
+    w.eval('stopTimer(todayKey(), "jobs")');
+    await sleep(250);
+    eq(w.eval("hoursFor(todayKey()) >= 1"), false, "из 30 секунд записалась минута");
+    eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "пустая попытка поставила метку");
+
+    /* 14:00 — настоящая работа: 15 минут. */
+    setClock(w, 14, 0);
+    await sleep(40);
+    w.eval('addHours(todayKey(), "ulbi", 15)');
+    await sleep(120);
+    const stamp = w.eval(`state.dayStartAt[todayKey()]`);
+    ok(stamp, "реальная работа не поставила метку");
+    const at = new Date(stamp);
+    const hour = at.getHours() + at.getMinutes() / 60;
+    ok(hour >= 13 && hour < 15, `метка не около 14:00, а ${at.toISOString()}`);
+    /* В state у пустого блока остался stoppedAt 09:50 — именно его
+       dayStartMoment больше не смотрит, иначе метка уехала бы в утро. */
+    ok(w.eval(`JSON.stringify((state.hours[todayKey()] || {}).jobs || {})`).includes("stoppedAt"), "в state не осталось следа пустой попытки");
+    eq(w.eval(`startBonusFor(state.dayStartAt[todayKey()])`), 0, "за старт в 14:00 дали бонус");
+  });
+
+  test("старт дня: таймер с 09:40 без тиков, стоп в 10:30 — метка около 09:40", async () => {
+    const { w } = await boot();
+    /* Таймер ставим в 09:40. */
+    setClock(w, 9, 40);
+    await sleep(40);
+    w.eval('startTimer("jobs")');
+    await sleep(150);
+    eq(w.eval("Boolean(state.dayStartAt[todayKey()])"), false, "метка появилась до минуты");
+
+    /* Страница «закрыта»: тиков и перерисовок нет, часы просто прыгнули
+       на 10:30. Человек возвращается и жмёт «стоп». */
+    setClock(w, 10, 30);
+    await sleep(40);
+    w.eval('stopTimer(todayKey(), "jobs")');
+    await sleep(300);
+    ok(w.eval("hoursFor(todayKey()) >= 1"), "стоп не записал накопленные минуты");
+
+    /* Метку ставит ближайшая перерисовка карточки. */
+    w.eval("renderStartCard()");
+    await sleep(80);
+    const stamp = w.eval(`state.dayStartAt[todayKey()]`);
+    ok(stamp, "метка не появилась после работы");
+    const at = new Date(stamp);
+    const hour = at.getHours() + at.getMinutes() / 60;
+    ok(Math.abs(hour - 9.67) < 0.25, `метка не около 09:40, а ${at.toISOString()}`);
+    eq(w.eval(`startBonusFor(state.dayStartAt[todayKey()])`), 15, "утренний старт не дал бонус");
   });
 
   /* ═══════════ §6. КАРТОЧКА ═══════════ */
