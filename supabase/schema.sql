@@ -28,6 +28,7 @@ create table if not exists public.settings (
   namaz_on      boolean     not null default true,
   gym           jsonb       not null default '{}'::jsonb,
   day_start_at  jsonb       not null default '{}'::jsonb,
+  rewards       jsonb       not null default '{}'::jsonb,
   updated_at    timestamptz not null default now()
 );
 
@@ -37,6 +38,8 @@ alter table public.settings add column if not exists namaz_on boolean not null d
 alter table public.settings add column if not exists gym      jsonb   not null default '{}'::jsonb;
 -- Метка «старт дня»: { "YYYY-MM-DD": "ISO" }. Побеждает более ранняя метка.
 alter table public.settings add column if not exists day_start_at jsonb not null default '{}'::jsonb;
+-- Награды из сундука: список, время правки списка и открытые дни.
+alter table public.settings add column if not exists rewards       jsonb not null default '{}'::jsonb;
 
 -- ─────────── подписки на push ───────────
 create table if not exists public.push_subscriptions (

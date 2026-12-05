@@ -499,6 +499,11 @@ dayStartSuite.register({ test, eq, ok, boot, sleep, read });
 const dayStartSyncSuite = await import("./daystart-sync-tests.mjs");
 dayStartSyncSuite.register({ test, eq, ok, boot, sleep, read });
 
+/* ═══════════ 7. СУНДУК ДНЯ ═══════════ */
+
+const chestSuite = await import("./chest-tests.mjs");
+chestSuite.register({ test, eq, ok, boot, sleep, read });
+
 /* ─────────── запуск ─────────── */
 (async () => {
   /* ONLY=3,13 — прогнать только эти тесты (отладка); без переменной идут все */

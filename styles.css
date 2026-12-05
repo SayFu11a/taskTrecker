@@ -2202,3 +2202,187 @@ input::placeholder { color: #626880; }
   .start-main { flex-wrap: wrap; }
   .start-btn { width: 100%; }
 }
+
+/* ── Сундук дня ──────────────────────────────────────────────────────
+   Награда за выполненную цель дня. Стоит под «Стартом дня» на вкладке
+   «День». Без анимаций: карточка меняет вид скачком, этого достаточно. */
+
+.chest-card {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  background: linear-gradient(160deg, rgba(124, 108, 255, 0.10), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(124, 108, 255, 0.26);
+  border-radius: 18px;
+  margin-bottom: 16px;
+}
+
+/* Иначе display: grid перебивает hidden */
+.chest-card[hidden] { display: none; }
+
+.chest-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: linear-gradient(var(--accent-2), var(--accent-3));
+}
+
+.chest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.chest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cfd4e2;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.chest-progress {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  color: var(--accent-3);
+  white-space: nowrap;
+}
+
+.chest-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.chest-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-3), var(--accent-2));
+}
+
+.chest-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.chest-icon {
+  width: 44px; height: 44px;
+  flex: 0 0 auto;
+  display: grid; place-items: center;
+  font-size: 21px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+}
+
+.chest-text { flex: 1 1 auto; min-width: 0; }
+.chest-title { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
+.chest-sub { font-size: 13px; color: #b9bfd0; margin-top: 3px; }
+
+.chest-btn {
+  width: auto;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  align-self: center;
+  flex: 0 0 auto;
+}
+.chest-btn:hover { background: rgba(255, 255, 255, 0.09); }
+.chest-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Сундук готов: акцентный вид. */
+.chest-card.chest-ready {
+  background: linear-gradient(160deg, rgba(198, 242, 78, 0.13), rgba(55, 214, 192, 0.05));
+  border-color: rgba(198, 242, 78, 0.42);
+}
+.chest-card.chest-ready::before { background: linear-gradient(var(--accent), var(--accent-3)); }
+.chest-btn-open { border-color: rgba(198, 242, 78, 0.5); background: rgba(198, 242, 78, 0.14); color: #eaffc0; }
+
+/* Открыт: уже случившееся, спокойнее призыва. */
+.chest-card.chest-opened {
+  background: linear-gradient(160deg, rgba(55, 214, 192, 0.10), rgba(255, 255, 255, 0.02));
+  border-color: rgba(55, 214, 192, 0.35);
+}
+.chest-used {
+  font-size: 12px;
+  color: var(--accent-3);
+  align-self: center;
+  white-space: nowrap;
+}
+
+/* Список пуст: ничего не обещаем. */
+.chest-card.chest-empty { background: rgba(255, 255, 255, 0.025); border-color: var(--line); }
+.chest-card.chest-empty::before { background: var(--line-strong); }
+.chest-card.chest-wait { background: rgba(255, 255, 255, 0.03); border-color: var(--line); }
+
+/* ── Награды в профиле ── */
+
+.reward-add {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.reward-input, .reward-select {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+}
+.reward-input { flex: 1 1 160px; min-width: 0; }
+.reward-select { flex: 0 0 auto; }
+
+.reward-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.reward-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.reward-tier { flex: 0 0 auto; font-size: 15px; }
+.reward-tier.rare { filter: drop-shadow(0 0 6px rgba(55, 214, 192, 0.6)); }
+.reward-text { flex: 1 1 auto; min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.reward-date {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.reward-del { width: 26px; height: 26px; font-size: 15px; line-height: 1; }
+.reward-sub-head {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 4px 0 8px;
+}
+.reward-list-unused .reward-row { background: rgba(55, 214, 192, 0.06); border-color: rgba(55, 214, 192, 0.22); }
+
+@media (max-width: 620px) {
+  .chest-card { padding: 14px 15px; }
+  .chest-title { font-size: 15.5px; }
+  .chest-icon { width: 38px; height: 38px; font-size: 18px; }
+  .chest-main { flex-wrap: wrap; }
+  .chest-btn { width: 100%; }
+}

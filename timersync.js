@@ -640,33 +640,20 @@ function srvElapsedMin() {
   }
 
   /* pushSettings: то же, что в sync.js, но БЕЗ намаза (он едет через namaz_set).
-     Колонка settings.namaz не указана в upsert — значит, не перезаписывается. */
+     Колонка settings.namaz не указана в upsert — значит, не перезаписывается.
+     Повтор без отсутствующих колонок — как в sync.js: одна новая колонка
+     не должна мешать сохранению тренировок и достижений. */
   if (typeof pushSettings === "function") {
     pushSettings = async function (opts) {
       if (!sb || !session) return;
       if (!(opts && opts.force) && typeof settingsPushedBefore === "function" && settingsPushedBefore()) return;
       try {
         await flush();
-        const { error } = await sb.from("settings").upsert(
-          {
-            user_id: session.user.id,
-            week: state.week,
-            schedule_view: state.scheduleView,
-            achievements: state.achievements || {},
-            leetcode: state.leetcode || [],
-            namaz_on: state.namazOn !== false,
-            gym: state.gym || {},
-            /* Метка «старт дня»: побеждает ранняя, обе стороны уже слиты. */
-            day_start_at: state.dayStartAt || {},
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        );
-        /* Старая база без колонки day_start_at: повторяем без неё, чтобы
-           тренировки и достижения не остались несохранёнными. */
-        if (typeof isMissingDayStartColumn === "function" && isMissingDayStartColumn(error)) {
-          const retry = await sb.from("settings").upsert(
-            {
+        /* строка настроек одна и та же в обеих парах — берём из sync.js,
+           отсюда только отличие: намаза здесь нет */
+        const row = typeof settingsRow === "function"
+          ? settingsRow(session.user.id)
+          : {
               user_id: session.user.id,
               week: state.week,
               schedule_view: state.scheduleView,
@@ -674,23 +661,36 @@ function srvElapsedMin() {
               leetcode: state.leetcode || [],
               namaz_on: state.namazOn !== false,
               gym: state.gym || {},
+              day_start_at: state.dayStartAt || {},
+              rewards: state.rewards || {},
               updated_at: new Date().toISOString(),
-            },
-            { onConflict: "user_id" }
-          );
-          if (!retry.error) {
+            };
+        delete row.namaz;
+
+        let skip = [];
+        let error = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const send = { ...row };
+          skip.forEach((col) => delete send[col]);
+          const { error: err } = await sb.from("settings").upsert(send, { onConflict: "user_id" });
+          error = err;
+          if (!error) {
             if (typeof noteSettingsPushed === "function") noteSettingsPushed();
             return;
           }
-          console.warn("Настройки не ушли без day_start_at", retry.error);
+          if (typeof isMissingColumn === "function" && isMissingColumn(error, "day_start_at") && !skip.includes("day_start_at")) {
+            skip = [...skip, "day_start_at"];
+            continue;
+          }
+          if (typeof isMissingColumn === "function" && isMissingColumn(error, "rewards") && !skip.includes("rewards")) {
+            skip = [...skip, "rewards"];
+            continue;
+          }
+          break;
         }
-        if (error) {
-          console.warn("Настройки не ушли", error);
-          lastAuthError = "Настройки не сохранились на сервере: " + (error.message || "ошибка");
-          renderAccount();
-          return;
-        }
-        if (typeof noteSettingsPushed === "function") noteSettingsPushed();
+        console.warn("Настройки не ушли", error);
+        lastAuthError = "Настройки не сохранились на сервере: " + ((error && error.message) || "ошибка");
+        renderAccount();
       } catch (e) {
         console.warn("Настройки не ушли", e);
       }
@@ -731,9 +731,17 @@ function srvElapsedMin() {
           state.dayStartAt = r.merged;
           dayStartLocalWon = r.localWon;
         }
-        /* Наша метка раньше серверной — её надо дослать, и снимок
-           «уже отправлено» обновлять нельзя: иначе отправлять будет нечего. */
-        if (dayStartLocalWon) {
+        /* Награды из сундука: список, время правки и открытые дни. */
+        let rewardsLocalWon = false;
+        if (data.rewards && typeof data.rewards === "object" && !Array.isArray(data.rewards)) {
+          const r = mergeRewards(state.rewards || {}, data.rewards);
+          state.rewards = r.merged;
+          rewardsLocalWon = r.localWon;
+        }
+        /* Наша метка раньше серверной или наш список наград свежее — это надо
+           дослать, и снимок «уже отправлено» обновлять нельзя: иначе
+           отправлять будет нечего. */
+        if (dayStartLocalWon || rewardsLocalWon) {
           if (typeof syncSoon === "function") syncSoon();
         } else if (typeof noteSettingsPushed === "function") {
           noteSettingsPushed();

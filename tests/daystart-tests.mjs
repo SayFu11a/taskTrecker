@@ -234,8 +234,11 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     ok(card, "карточки #startCard нет на странице");
     ok(card.classList.contains("start-card"), "у карточки нет класса start-card");
     ok(!card.hidden, "карточка спрятана на сегодняшнем дне");
+    /* Между «Стартом дня» и плашкой «Сейчас» стоит «Сундук дня», поэтому
+       проверяем порядок, а не соседство: обе карточки выше «Сейчас». */
     const nowCard = w.document.getElementById("nowCard");
-    ok(nowCard && card.nextElementSibling === nowCard, "карточка стоит не перед плашкой «Сейчас»");
+    ok(nowCard && card.nextElementSibling && card.nextElementSibling.nextElementSibling === nowCard,
+      `карточка стоит не перед плашкой «Сейчас»: после неё ${card.nextElementSibling && card.nextElementSibling.id}`);
 
     const text = card.textContent.replace(/\s+/g, " ");
     ok(/Старт дня/.test(text), "в карточке нет заголовка «Старт дня»");
