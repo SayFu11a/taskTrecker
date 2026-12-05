@@ -2171,6 +2171,14 @@ input::placeholder { color: #626880; }
 }
 .start-btn:hover { background: rgba(255, 255, 255, 0.09); }
 
+/* Идущий таймер: кнопка останавливает, поэтому тёплая и заметнее. */
+.start-btn-stop {
+  border-color: rgba(255, 122, 138, 0.45);
+  background: rgba(255, 122, 138, 0.12);
+  color: #ffd9de;
+}
+.start-btn-stop:hover { background: rgba(255, 122, 138, 0.2); }
+
 /* День начат: акцентный вид, бонус уже в счёте. */
 .start-card.start-done {
   background: linear-gradient(160deg, rgba(198, 242, 78, 0.14), rgba(55, 214, 192, 0.05));

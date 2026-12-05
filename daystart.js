@@ -1,14 +1,20 @@
 /* ── Старт дня ───────────────────────────────────────────────────────
-   Первое рабочее действие дня ставит метку времени: минуты любого блока
-   или запуск таймера. Метка одна на день и не перезаписывается, старые
-   не удаляются. XP за неё не хранится — его считает levels.js по
-   START_WINDOWS / startBonusFor из data.js: до 10:00 +15, до 12:00 +8.
+   Метка «день начат» ставится за реальную работу: когда за сегодня
+   набралась хотя бы одна минута (hoursFor учитывает и тикающий таймер).
+   Просто открыть сайт, запустить таймер на десять секунд или остановить
+   его раньше минуты — не старт.
 
-   Здесь только запись метки и карточка на главной с обратным отсчётом
-   до закрытия окна и кнопкой таймера. Своих todayKey / hoursFor /
-   runningTimers нет — берём из app.js. */
+   Время метки — самый ранний след дня (dayStartMoment): старт таймера,
+   стоп или отметка минут. Только так минутный таймер, запущенный в 07:00
+   и добитый в 09:00, даёт бонус за 07:00, а не за 09:00.
 
-/* Сколько минут осталось до конца бонусного окна. null — окна уже нет. */
+   XP не хранится: его считает levels.js по START_WINDOWS / startBonusFor
+   из data.js. Хранится только state.dayStartAt["YYYY-MM-DD"] = ISO.
+
+   Своих todayKey / hoursFor / runningTimers нет — берём из app.js. */
+
+/* Сколько минут осталось до конца бонусного окна. null — окна уже нет.
+   Окна перебираем, а не берём по индексу: их число задаётся в data.js. */
 function startWindowLeft(now) {
   const mins = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
   for (const w of START_WINDOWS) {
@@ -19,17 +25,15 @@ function startWindowLeft(now) {
   return null;
 }
 
-/* За сегодня уже была работа: записанные минуты или идущий таймер.
-   Просто открыть сайт — не старт. */
-function dayWorkStarted(key) {
-  if (savedMinutesFor(key) > 0) return true;
-  return runningTimers().some((t) => t.date === key);
+/* Список окон для текста карточки: «до 10:00 +15 XP · до 12:00 +8 XP». */
+function startWindowsText() {
+  return START_WINDOWS.map((w) => `до ${w.until} +${w.xp} XP`).join(" · ");
 }
 
 /* Когда за день случилось первое рабочее действие. Самый ранний из
-   известных следов: отметки минут, старты и стопы таймеров. Нужен для
-   случая «минуты уже есть, а метки ещё нет» — после обновления сайта
-   утренняя работа не должна превращаться в вечерний старт. */
+   известных следов: старты и стопы таймеров, отметки минут. Нужен для
+   случая «минута набралась, а метки ещё нет» — минутный таймер, начатый
+   утром, не должен превращаться в вечерний старт. */
 function dayStartMoment(key) {
   const day = (state.hours || {})[key] || {};
   const marks = [];
@@ -50,19 +54,24 @@ function dayStartMoment(key) {
   return new Date(Math.min(...past)).toISOString();
 }
 
-/* Поставить метку «старт дня». Одна на день: если уже стоит — не трогаем
-   и просто возвращаем бонус, который за неё положен. */
+/* Поставить метку «старт дня» для сегодняшнего дня.
+   Возвращает { iso, bonus, fresh } либо null, если старта ещё не было.
+   Метка одна на день: если стоит — не трогаем и не считаем новой. */
 function noteDayStart() {
   if (typeof state === "undefined") return null;
   const key = todayKey();
   if (!state.dayStartAt) state.dayStartAt = {};
-  const saved = state.dayStartAt[key];
-  if (saved) return startBonusFor(saved);
-  if (!dayWorkStarted(key)) return null;
+  const known = state.dayStartAt[key];
+  if (known) return { iso: known, bonus: startBonusFor(known), fresh: false };
+
+  /* Старт — это работа, а не открытие сайта: нужна хотя бы минута.
+     hoursFor видит и записанные минуты, и тикающий таймер, поэтому
+     таймер, идущий 40 секунд, метку ещё не даёт, а идущий 61 — даёт. */
+  if (!(hoursFor(key) >= 1)) return null;
+
   const moment = dayStartMoment(key) || new Date().toISOString();
   state.dayStartAt[key] = moment;
-  if (typeof renderStartCard === "function") renderStartCard();
-  return startBonusFor(moment);
+  return { iso: moment, bonus: startBonusFor(moment), fresh: true };
 }
 
 /* ── карточка на главной ── */
@@ -81,9 +90,13 @@ function startCardRoot() {
   nowCard.parentNode.insertBefore(root, nowCard);
   /* один обработчик на всю карточку: кнопка перерисовывается, а слушатель живёт */
   root.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-start-timer]");
-    if (!btn) return;
-    startTimer(btn.dataset.startTimer);
+    const stop = e.target.closest("[data-stop-timer]");
+    if (stop) {
+      stopTimer(todayKey(), stop.dataset.stopTimer);
+      return;
+    }
+    const start = e.target.closest("[data-start-timer]");
+    if (start) startTimer(start.dataset.startTimer);
   });
   return root;
 }
@@ -99,7 +112,14 @@ function renderStartCard() {
   const root = startCardRoot();
   if (!root) return;
   const key = todayKey();
-  /* карточка про сегодня: в прошлых днях смотреть нечего */
+
+  /* Раз в 20 секунд карточка проверяет сегодняшний день: если таймер
+     дотикал до первой минуты, метка появляется сама, без перезагрузки.
+     Сохранение здесь своё — save() не вызывается, правка идёт мимо него. */
+  const noted = noteDayStart();
+  if (noted && noted.fresh) saveLocalOnly();
+
+  /* карточка про сегодня: в прошлых и будущих днях смотреть нечего */
   if (typeof selectedDate === "string" && selectedDate !== key) {
     root.hidden = true;
     return;
@@ -129,11 +149,16 @@ function startCardHTML(key) {
   const running = runningTimers().filter((t) => t.date === key);
   const blockId = startCardBlock(key);
   const block = typeof BLOCKS !== "undefined" ? BLOCKS.find((b) => b.id === blockId) : null;
-  const timerBtn = blockId
-    ? `<button class="ghost-btn start-btn" data-start-timer="${blockId}">${
-        running.length ? "Идёт: " + blockName(running[0].block) : "▶ Таймер · " + (block ? block.name : blockName(blockId))
-      }</button>`
-    : "";
+
+  /* Идущий таймер — это кнопка «Стоп», а не повторный старт:
+     startTimer отказался бы («уже идёт») и ничего бы не произошло. */
+  let timerBtn = "";
+  if (running.length) {
+    const id = running[0].block;
+    timerBtn = `<button class="ghost-btn start-btn start-btn-stop" data-stop-timer="${id}">■ Стоп · ${blockName(id)}</button>`;
+  } else if (blockId) {
+    timerBtn = `<button class="ghost-btn start-btn" data-start-timer="${blockId}">▶ Таймер · ${block ? block.name : blockName(blockId)}</button>`;
+  }
 
   if (marked) {
     const bonus = startBonusFor(marked);
@@ -165,7 +190,7 @@ function startCardHTML(key) {
         <div class="start-icon">🌤️</div>
         <div class="start-text">
           <div class="start-title">Бонус за ранний старт уже не получить</div>
-          <div class="start-sub">До 10:00 было +${START_WINDOWS[0].xp} XP, до 12:00 +${START_WINDOWS[1].xp}. Начни сейчас — день всё равно идёт.</div>
+          <div class="start-sub">Было: ${startWindowsText()}. Начни сейчас — день всё равно идёт.</div>
         </div>
         ${timerBtn}
       </div>`;
@@ -180,11 +205,23 @@ function startCardHTML(key) {
       <div class="start-icon">☀️</div>
       <div class="start-text">
         <div class="start-title">Начни до ${left.until} — +${left.xp} XP</div>
-        <div class="start-sub">Первое действие дня: минуты любого блока или таймер. Бонус начисляется один раз.</div>
+        <div class="start-sub">Старт — это минута работы: минуты блока или идущий таймер. Бонус начисляется один раз.</div>
       </div>
       ${timerBtn}
     </div>`;
 }
+
+/* Карточка должна реагировать сразу: смена дня, правки минут, старт и стоп
+   таймера. Обёртка та же, что у levels.js, — перехватываем renderAll. */
+(function wrapRenderAll() {
+  if (typeof window === "undefined" || typeof window.renderAll !== "function") return;
+  const orig = window.renderAll;
+  window.renderAll = function () {
+    const r = orig.apply(this, arguments);
+    renderStartCard();
+    return r;
+  };
+})();
 
 renderStartCard();
 setInterval(renderStartCard, 20000);

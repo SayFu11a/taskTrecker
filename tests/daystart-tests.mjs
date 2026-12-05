@@ -1,8 +1,18 @@
-/* Поведенческие тесты «Старта дня»: метка первого рабочего действия дня,
-   границы бонуса и карточка на главной. Гоняют настоящий код
-   (index.html + data.js + app.js + daystart.js + levels.js в jsdom). */
+/* Поведенческие тесты «Старта дня»: метка за реальную работу, границы
+   бонуса и карточка на главной. Гоняют настоящий код
+   (index.html + data.js + app.js + daystart.js + levels.js в jsdom).
+
+   Все тесты про часы задают время сами (__setSkew): иначе «до 10:00»
+   означало бы разное на машине разработчика и на сервере сборки. */
 
 export function register({ test, eq, ok, boot, sleep, read }) {
+  /* Часы замораживаем на заданном часе сегодняшнего дня. */
+  const setClock = (w, h, m = 0) => {
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    w.__setSkew(d.getTime() - Date.now());
+  };
+
   /* ═══════════ §1. ГРАНИЦЫ БОНУСА ═══════════ */
 
   test("старт дня: бонус по границам — 06:00 и 09:59 дают 15, 10:00 и 11:59 — 8, 12:00 и позже — 0", async () => {
@@ -25,6 +35,8 @@ export function register({ test, eq, ok, boot, sleep, read }) {
 
   test("старт дня: метка ставится один раз за день и не перезаписывается", async () => {
     const { w } = await boot();
+    setClock(w, 9, 0);
+    await sleep(40);
     eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "при открытии метки быть не должно");
 
     /* Первое рабочее действие — минуты блока. */
@@ -36,31 +48,66 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     ok(typeof stamp === "string" && Number.isFinite(new Date(stamp).getTime()), `метка не ISO-время: ${stamp}`);
 
     /* Ещё действия — метка та же, старые не удаляются. */
-    w.__advance(3 * 60 * 60 * 1000);
+    w.__advance(60 * 60 * 1000);
     w.eval('addHours(todayKey(), "leetcode", 30)');
     await sleep(60);
     eq(w.eval("JSON.stringify(state.dayStartAt)"), first, "метка перезаписалась вторым действием");
     eq(w.eval("Object.keys(state.dayStartAt).length"), 1, "записей за день больше одной");
   });
 
-  /* ═══════════ §3. ОТКРЫТИЕ САЙТА — НЕ СТАРТ ═══════════ */
+  /* ═══════════ §3. СТАРТ — ЭТО МИНУТА РАБОТЫ ═══════════ */
 
-  test("старт дня: просто открыть сайт — не старт, а запуск таймера — старт", async () => {
+  test("старт дня: остановка таймера быстрее минуты метку не даёт", async () => {
     const { w } = await boot();
-    await sleep(120);
+    setClock(w, 9, 0);
+    await sleep(40);
     eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "метка появилась от одного открытия");
 
     w.eval('startTimer("jobs")');
-    await sleep(120);
-    const key = w.eval("todayKey()");
-    ok(w.eval(`Boolean(state.dayStartAt[todayKey()])`), "запуск таймера не поставил метку");
-    ok(Number.isFinite(new Date(w.eval(`state.dayStartAt[todayKey()]`)).getTime()), `метка не время: ${key}`);
+    await sleep(80);
+    eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "метка появилась от запуска таймера");
+
+    /* 30 секунд — меньше минуты: и минуты не записались, и старта нет. */
+    w.__advance(30 * 1000);
+    w.eval('stopTimer(todayKey(), "jobs")');
+    await sleep(200);
+    eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "метка появилась после стопа до минуты");
+    eq(w.eval("hoursFor(todayKey()) >= 1"), false, "минута записалась из 30 секунд");
+  });
+
+  test("старт дня: тикающий таймер сам ставит метку после первой минуты", async () => {
+    const { w } = await boot();
+    setClock(w, 9, 0);
+    await sleep(40);
+    w.eval('startTimer("jobs")');
+    await sleep(80);
+    eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "метка появилась до минуты");
+
+    /* Минута натикала — таймер ещё идёт, стопа не было. */
+    w.__advance(61 * 1000);
+    await sleep(40);
+    eq(w.eval("hoursFor(todayKey()) >= 1"), true, "hoursFor не видит тикающий таймер");
+    eq(w.eval("Boolean(state.dayStartAt[todayKey()])"), false, "метка появилась без перерисовки");
+
+    /* Её ставит периодическая перерисовка карточки (раз в 20 с). */
+    w.eval("renderStartCard()");
+    await sleep(60);
+    const stamp = w.eval("state.dayStartAt[todayKey()]");
+    ok(stamp, "метка не появилась после минуты тикания");
+    /* Метка — начало работы (09:00), а не момент проверки. */
+    eq(w.eval("new Date(state.dayStartAt[todayKey()]).getHours()"), 9, "метка не на старте таймера");
+    eq(w.eval("startBonusFor(state.dayStartAt[todayKey()])"), 15, "бонус не за утренний старт");
+    /* И она уже в localStorage: правка идёт мимо save(), сохраняем сами. */
+    const raw = w.eval('localStorage.getItem("vp-tracker-v1")');
+    eq(JSON.parse(raw).dayStartAt[w.eval("todayKey()")], stamp, "метка не сохранилась в localStorage");
   });
 
   /* ═══════════ §4. XP НЕ ХРАНИТСЯ ═══════════ */
 
   test("старт дня: XP считается из метки, а не хранится, и только за день с работой", async () => {
     const { w } = await boot();
+    setClock(w, 9, 0);
+    await sleep(40);
     eq(w.eval("__vpLevels.computeXp().parts.start"), 0, "пустой день дал бонус");
 
     w.eval('addHours(todayKey(), "ulbi", 15)');
@@ -88,10 +135,8 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     const key = w.eval("todayKey()");
     /* Часы сдвигаем на вечер того же дня: иначе «утро 07:40» на машине,
        где сейчас ночь, лежало бы в будущем и тест зависел бы от часа запуска. */
-    const evening = new Date();
-    evening.setHours(19, 0, 0, 0);
-    w.__setSkew(evening.getTime() - Date.now());
-    await sleep(30);
+    setClock(w, 19, 0);
+    await sleep(40);
     /* День, где минуты записаны утром, а метки ещё нет — так выглядит
        устройство, обновившее сайт после утренней работы. */
     const morning = w.eval(`(function(){
@@ -107,15 +152,21 @@ export function register({ test, eq, ok, boot, sleep, read }) {
 
     const stamp = w.eval(`state.dayStartAt[todayKey()]`);
     ok(stamp, "метка не появилась при уже накопленных минутах");
-    const got = w.eval(`new Date(state.dayStartAt[todayKey()]).getHours()`);
-    eq(got, 7, "метка ушла на вечер вместо утра");
+    eq(w.eval(`new Date(state.dayStartAt[todayKey()]).getHours()`), 7, "метка ушла на вечер вместо утра");
     eq(w.eval(`startBonusFor(state.dayStartAt[todayKey()])`), 15, "утренняя работа не дала бонус");
   });
 
   /* ═══════════ §6. КАРТОЧКА ═══════════ */
 
-  test("старт дня: карточка на главной — обратный отсчёт и кнопка таймера", async () => {
+  test("старт дня: карточка на главной — отсчёт, кнопка таймера и переключение на «Стоп»", async () => {
     const { w } = await boot();
+    /* Ночь до первого окна: текст отсчёта не должен зависеть от того,
+       в каком часу запущен прогон тестов. */
+    setClock(w, 8, 0);
+    await sleep(40);
+    w.eval("renderStartCard()");
+    await sleep(40);
+
     /* Карточка создаётся при загрузке и стоит перед плашкой «Сейчас». */
     const card = w.document.getElementById("startCard");
     ok(card, "карточки #startCard нет на странице");
@@ -127,19 +178,67 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     const text = card.textContent.replace(/\s+/g, " ");
     ok(/Старт дня/.test(text), "в карточке нет заголовка «Старт дня»");
     ok(/до \d{2}:\d{2}/.test(text), `в карточке нет обратного отсчёта до окна: ${text.slice(0, 120)}`);
+    /* Окна берутся из data.js, а не зашиты в разметку. */
+    const firstWindow = w.eval("START_WINDOWS[0].until");
+    ok(text.includes("до " + firstWindow), `в отсчёте нет первого окна ${firstWindow}: ${text.slice(0, 120)}`);
 
-    /* Кнопка запускает таймер по блоку из расписания. */
+    /* Кнопка запускает таймер; до минуты метки ещё нет, кнопка уже «Стоп». */
     const btn = card.querySelector("[data-start-timer]");
     ok(btn, "в карточке нет кнопки таймера");
     const blockId = btn.dataset.startTimer;
     ok(blockId, "у кнопки нет блока");
     btn.click();
-    await sleep(150);
+    await sleep(200);
     ok(w.eval(`Boolean(timerFor(todayKey(), ${JSON.stringify(blockId)}))`), "кнопка не запустила таймер");
-    ok(w.eval("Boolean(state.dayStartAt[todayKey()])"), "кнопка не поставила метку старта");
+    eq(w.eval("JSON.stringify(state.dayStartAt)"), "{}", "метка появилась до минуты работы");
+    const stop = card.querySelector("[data-stop-timer]");
+    ok(stop, `пока таймер идёт, в карточке должна быть кнопка «Стоп»: ${card.className}`);
+    ok(/Стоп/.test(stop.textContent), `кнопка не подписана «Стоп»: ${stop.textContent.trim()}`);
+    /* Второго «старта» рядом быть не должно: повторный старт ничего не делает. */
+    eq(card.querySelectorAll("[data-start-timer]").length, 0, "рядом со «Стоп» есть кнопка старта");
 
-    /* После старта карточка показывает акцентное «день начат». */
+    /* Стоп по кнопке гасит таймер, а не перезапускает его. */
+    stop.click();
+    await sleep(250);
+    eq(w.eval(`Boolean(timerFor(todayKey(), ${JSON.stringify(blockId)}))`), false, "кнопка «Стоп» не остановила таймер");
+
+    /* Минута работы — метка появляется, карточка становится «день начат».
+       Жмём настоящую кнопку «+15 мин»: она и данные меняет, и перерисовывает
+       экран, — обёртка renderAll должна подхватить новую метку. */
+    /* У кнопок минут нет data-атрибута — ищем по подписи. */
+    const plus = w.eval(`(function(){
+      const c = [...document.querySelectorAll(".block")].find((n) => n.dataset.id === "ulbi");
+      if (!c) return null;
+      return [...c.querySelectorAll(".time-btn")].find((b) => b.textContent.trim() === "+15 мин") || null;
+    })()`);
+    ok(plus, "не нашлась кнопка «+15 мин» в блоке ulbi");
+    plus.click();
+    await sleep(200);
+    ok(w.eval("Boolean(state.dayStartAt[todayKey()])"), "кнопка минут не поставила метку старта");
     ok(card.classList.contains("start-done"), `карточка не в состоянии start-done: ${card.className}`);
     ok(/День начат в \d{2}:\d{2}/.test(card.textContent.replace(/\s+/g, " ")), "нет отметки времени старта");
+  });
+
+  test("старт дня: в чужом дне карточка скрыта, в сегодняшнем — видна", async () => {
+    const { w } = await boot();
+    setClock(w, 8, 0);
+    await sleep(40);
+    const card = w.document.getElementById("startCard");
+    ok(card && !card.hidden, "карточка спрятана на сегодняшнем дне");
+
+    /* Прошлый день: смотреть нечего. */
+    w.eval("selectedDate = shiftDay(todayKey(), -1); renderAll()");
+    await sleep(80);
+    eq(card.hidden, true, "карточка видна в прошлом дне");
+
+    /* Следующий день — тоже не сегодня. */
+    w.eval("selectedDate = shiftDay(todayKey(), 1); renderStartCard()");
+    await sleep(40);
+    eq(card.hidden, true, "карточка видна в будущем дне");
+
+    /* Вернулись на сегодня — карточка снова на месте. */
+    w.eval("selectedDate = todayKey(); renderAll()");
+    await sleep(80);
+    eq(card.hidden, false, "карточка не вернулась на сегодняшний день");
   });
 }
