@@ -82,11 +82,11 @@
 
   /* ═════════════ подсчёт XP из данных приложения ═════════════ */
 
-  const PART_KEYS = ["time", "rest", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
+  const PART_KEYS = ["time", "start", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
 
   function computeXp() {
-    const parts = { time: 0, rest: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
-    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0, rests: 0 };
+    const parts = { time: 0, start: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
+    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0, starts: 0 };
     const byDay = {}; // дата → XP из «датированных» источников (тренировки без даты)
 
     const add = (part, date, value) => {
@@ -113,8 +113,8 @@
       const startedAtIso = (state.dayStartAt || {})[date];
       const startBonus = startedAtIso ? startBonusFor(startedAtIso) : 0;
       if (startBonus) {
-        add("rest", date, startBonus);
-        stats.rests++;
+        add("start", date, startBonus);
+        stats.starts++;
       }
 
       BLOCKS.forEach((b) => {
@@ -386,7 +386,7 @@
 
   const PART_META = [
     { k: "time", icon: "⏱", title: "Время работы", hint: (s) => (s.minutes ? fmtMinutes(s.minutes) : "пока нет") },
-    { k: "rest", icon: "🌅", title: "Старт дня", hint: (s) => `${s.rests} ${plural(s.rests, "ранний старт", "ранних старта", "ранних стартов")}` },
+    { k: "start", icon: "🌅", title: "Старт дня", hint: (s) => `${s.starts} ${plural(s.starts, "ранний старт", "ранних старта", "ранних стартов")}` },
     { k: "blocks", icon: "🧱", title: "Закрытые блоки", hint: (s) => `${s.blocks} ${plural(s.blocks, "блок", "блока", "блоков")}` },
     { k: "days", icon: "✅", title: "Закрытые дни", hint: (s) => `${s.days} ${plural(s.days, "день", "дня", "дней")}` },
     { k: "namaz", icon: "🕌", title: "Намаз", hint: (s) => `${s.namaz} отметок` },
@@ -523,7 +523,7 @@
 
   const PART_LABEL = {
     time: "время",
-    rest: "старт дня",
+    start: "старт дня",
     blocks: "блок закрыт",
     days: "день закрыт",
     namaz: "намаз",

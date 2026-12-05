@@ -61,20 +61,20 @@ export function register({ test, eq, ok, boot, sleep, read }) {
 
   test("старт дня: XP считается из метки, а не хранится, и только за день с работой", async () => {
     const { w } = await boot();
-    eq(w.eval("__vpLevels.computeXp().parts.rest"), 0, "пустой день дал бонус");
+    eq(w.eval("__vpLevels.computeXp().parts.start"), 0, "пустой день дал бонус");
 
     w.eval('addHours(todayKey(), "ulbi", 15)');
     await sleep(60);
     const xp = JSON.parse(w.eval("JSON.stringify(__vpLevels.computeXp())"));
     const bonus = w.eval(`startBonusFor(state.dayStartAt[todayKey()])`);
-    eq(xp.parts.rest, bonus, "бонус в XP не совпал с меткой");
-    ok(xp.parts.rest > 0, "бонус не попал в общий счёт");
-    eq(xp.stats.rests, 1, "ранний старт не посчитан");
+    eq(xp.parts.start, bonus, "бонус в XP не совпал с меткой");
+    ok(xp.parts.start > 0, "бонус не попал в общий счёт");
+    eq(xp.stats.starts, 1, "ранний старт не посчитан");
 
     /* Метка без минут (пустой день) бонуса не даёт: старт — это работа. */
     const key = w.eval("todayKey()");
     w.eval(`state.hours = {}; state.dayStartAt[${JSON.stringify(key)}] = "2026-01-04T07:00:00"; __vpLevels.computeXp()`);
-    eq(w.eval("__vpLevels.computeXp().parts.rest"), 0, "бонус начислен за день без минут");
+    eq(w.eval("__vpLevels.computeXp().parts.start"), 0, "бонус начислен за день без минут");
 
     /* Никакого отдельного хранилища XP: только dayStartAt. */
     const raw = w.eval(`localStorage.getItem("vp-tracker-v1")`);
