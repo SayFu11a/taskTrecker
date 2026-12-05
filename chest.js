@@ -17,6 +17,13 @@ const REWARD_TIER_WORD = { common: "обычная", rare: "редкая" };
 
 /* ─────────── состояние ─────────── */
 
+/* Время по серверным часам: отметки наград должны быть одинаковыми на всех
+   устройствах, а часы телефона могут врать. stampNow() из app.js делает
+   ровно это (srvNowMs() с откатом на локальные часы), своей копии не заводим. */
+function chestNow() {
+  return typeof stampNow === "function" ? stampNow() : Date.now();
+}
+
 /* Сундук есть всегда, даже в старых данных без поля. */
 function rewardsState() {
   if (!state.rewards || typeof state.rewards !== "object") {
@@ -49,7 +56,7 @@ function writeRewards(mutate) {
 
 function rewardId() {
   /* Без Math.random: id нужен только для ссылок и слияния, поэтому годится
-     время + счётчик внутри дня. */
+     время + счётчик внутри дня. Это не отметка времени, а уникальность. */
   const n = (Date.now() % 1e9).toString(36);
   const k = ((window.__rewardSeq = (window.__rewardSeq || 0) + 1)).toString(36);
   return "rw" + n + k;
@@ -62,7 +69,9 @@ function addReward(text, tier) {
   const item = { id: rewardId(), text: t.slice(0, 120), tier: tier === "rare" ? "rare" : "common" };
   writeRewards((st) => {
     st.items.push(item);
-    st.itemsAt = Date.now();
+    /* Время правки списка — общее для всех устройств, иначе телефон со
+       сбитыми часами выигрывал бы слияние. stampNow() = srvNowMs(). */
+    st.itemsAt = chestNow();
   });
   return item;
 }
@@ -73,7 +82,7 @@ function removeReward(id) {
     const before = st.items.length;
     st.items = st.items.filter((i) => i.id !== id);
     removed = st.items.length !== before;
-    if (removed) st.itemsAt = Date.now();
+    if (removed) st.itemsAt = chestNow();
   });
   return removed;
 }
@@ -115,7 +124,7 @@ function openChest() {
     id: item.id,
     text: item.text,
     tier: item.tier === "rare" ? "rare" : "common",
-    at: new Date().toISOString(),
+    at: new Date(chestNow()).toISOString(),
     used: false,
   };
   writeRewards((st) => {
@@ -132,7 +141,7 @@ function useReward(key) {
   const rec = r.opened[key];
   if (!rec) return false;
   writeRewards((st) => {
-    st.opened[key] = { ...rec, used: true, usedAt: new Date().toISOString() };
+    st.opened[key] = { ...rec, used: true, usedAt: new Date(chestNow()).toISOString() };
   });
   return true;
 }

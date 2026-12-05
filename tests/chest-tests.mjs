@@ -76,6 +76,37 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     eq(w.eval("REWARD_WEIGHTS.rare"), 20, "вес редкой");
   });
 
+  /* ═══════════ §1б. СЕРВЕРНЫЕ ЧАСЫ ═══════════ */
+
+  test("сундук: время открытия и правки списка — по серверным часам, а не по часам устройства", async () => {
+    const { w } = await boot();
+    setClock(w, 12, 0);
+    await sleep(40);
+    await addRewards(w, [["1 час CS", "common"]]);
+    fillXp(w);
+
+    /* Часы устройства отстают на час: сервер уже 13:00, телефон думает 12:00. */
+    const serverNow = Date.now() + 60 * 60 * 1000;
+    w.eval(`noteServerNow(${JSON.stringify(new Date(serverNow).toISOString())})`);
+    await sleep(20);
+    ok(w.eval("srvNowMs()") - Date.now() > 30 * 60 * 1000, "поправка серверного времени не применилась");
+
+    const itemsAtBefore = w.eval("state.rewards.itemsAt");
+    await addRewards(w, [["пицца", "rare"]]);
+    await sleep(60);
+    const itemsAt = w.eval("state.rewards.itemsAt");
+    ok(itemsAt > itemsAtBefore, "itemsAt не сдвинулся");
+    /* itemsAt — серверный момент, а не локальный: разница близка к поправке. */
+    ok(Math.abs(itemsAt - Date.now() - 60 * 60 * 1000) < 5000, `itemsAt по часам устройства: ${new Date(itemsAt).toISOString()}`);
+
+    /* Время открытия сундука — тоже серверное. */
+    w.eval("openChest()");
+    await sleep(80);
+    const at = w.eval(`state.rewards.opened[todayKey()].at`);
+    const diff = new Date(at).getTime() - Date.now();
+    ok(diff > 55 * 60 * 1000, `время открытия по часам устройства (${at}), а не по серверным`);
+  });
+
   /* ═══════════ §2. ДОСТУПНОСТЬ ═══════════ */
 
   test("сундук: до цели дня недоступен, на цели открывается", async () => {
