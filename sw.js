@@ -11,6 +11,7 @@ const SHELL = [
   "./namaz.js",
   "./app.js",
   "./levels.js",
+  "./daystart.js",
   "./levels.css",
   "./glass.css",
   "./glass.js",
