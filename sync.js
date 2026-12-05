@@ -686,6 +686,40 @@ async function pushAll({ all = false } = {}) {
   if (typeof clearDirtyDays === "function") clearDirtyDays(rows.map((r) => r.date), sentVersions);
 }
 
+/* Дата рождения для календаря недель жизни. Хранится как
+   { birth: "YYYY-MM-DD", at } — побеждает версия с более поздним at:
+   дату правят редко, и «кто последний, тот и прав» здесь честнее.
+   localWon = true, когда победила наша версия (или сервер её не знает) —
+   тогда дату надо дослать. Сравниваем время правки, а не само значение:
+   иначе при равном at телефон с другим часовым поясом перетирал бы сервер. */
+function mergeLife(local, remote) {
+  const a = local && typeof local === "object" ? local : {};
+  const b = remote && typeof remote === "object" ? remote : {};
+
+  const time = (v) => {
+    const t = Number(v);
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  };
+  const birth = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
+
+  const atA = time(a.at);
+  const atB = time(b.at);
+  const hasA = Boolean(birth(a.birth));
+  const hasB = Boolean(birth(b.birth));
+
+  /* Ни у кого нет даты — пусто. */
+  if (!hasA && !hasB) return { merged: { birth: "", at: Math.max(atA, atB) }, localWon: false };
+
+  /* Дата только у одной стороны: она и побеждает. */
+  if (hasA && !hasB) return { merged: { birth: birth(a.birth), at: atA }, localWon: true };
+  if (hasB && !hasA) return { merged: { birth: birth(b.birth), at: atB }, localWon: false };
+
+  /* Обе есть: свежее at. При равенстве — наша, чтобы не перетирать её
+     серверной копией при каждом pull. */
+  if (atB > atA) return { merged: { birth: birth(b.birth), at: atB }, localWon: false };
+  return { merged: { birth: birth(a.birth), at: atA }, localWon: true };
+}
+
 /* Настройки — отдельная строка. Отправляем, только если они реально
    менялись с прошлой удачной отправки: раньше каждый проход сверки слал
    settings.upsert с тем же содержимым, и триггер двигал updated_at. */
@@ -703,6 +737,7 @@ function settingsSnapshot() {
     day_start_at: state.dayStartAt || {},
     rewards: state.rewards || {},
     day_plan: state.dayPlan || {},
+    life: state.life || {},
   });
 }
 
@@ -765,6 +800,8 @@ function settingsRow(userId, skip = []) {
     rewards: state.rewards || {},
     /* План на завтра: ключ — день записи, план — на следующий. */
     day_plan: state.dayPlan || {},
+    /* Дата рождения: { birth, at }. Пустой объект — не введена. */
+    life: state.life || {},
     updated_at: new Date().toISOString(),
   };
   skip.forEach((col) => delete row[col]);
@@ -777,9 +814,10 @@ async function pushSettings({ force = false } = {}) {
   try {
     let skip = [];
     let error = null;
-    /* До трёх попыток: без day_start_at, без rewards, без обеих.
-       Порядок проверок — по одной колонке за раз, чтобы понять, чего нет. */
-    for (let attempt = 0; attempt < 4; attempt++) {
+    /* До четырёх повторов: по одной отсутствующей колонке за раз —
+       day_start_at, rewards, day_plan, life. Каждая новая колонка не должна
+       мешать сохранению остального. */
+    for (let attempt = 0; attempt < 5; attempt++) {
       const { error: err } = await sb.from("settings").upsert(settingsRow(session.user.id, skip), { onConflict: "user_id" });
       error = err;
       if (!error) {
@@ -799,6 +837,11 @@ async function pushSettings({ force = false } = {}) {
       if (isMissingColumn(error, "day_plan") && !skip.includes("day_plan")) {
         skip = [...skip, "day_plan"];
         console.warn("Настройки без day_plan: в базе нет колонки, повторяю");
+        continue;
+      }
+      if (isMissingColumn(error, "life") && !skip.includes("life")) {
+        skip = [...skip, "life"];
+        console.warn("Настройки без life: в базе нет колонки, повторяю");
         continue;
       }
       break;
@@ -865,11 +908,19 @@ async function pullSettings() {
       state.dayPlan = r.merged;
       dayPlanLocalWon = r.localWon;
     }
+    /* Дата рождения: побеждает более позднее at. Если наша свежее (или
+       сервер её не знает) — её надо дослать. */
+    let lifeLocalWon = false;
+    if (data.life && typeof data.life === "object" && !Array.isArray(data.life)) {
+      const r = mergeLife(state.life || {}, data.life);
+      state.life = r.merged;
+      lifeLocalWon = r.localWon;
+    }
     /* Наша метка раньше серверной (или сервер этой даты не знает), либо наш
        список наград свежее — это надо дослать. Снимок «уже отправлено» здесь
        НЕ обновляем: иначе pushSettings решит, что отправлять нечего, и правка
        останется только на устройстве. */
-    if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon) {
+    if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon || lifeLocalWon) {
       if (typeof syncSoon === "function") syncSoon();
     } else {
       /* то, что пришло с сервера, повторно отправлять не нужно */
