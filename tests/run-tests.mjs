@@ -490,6 +490,15 @@ const dailySuite = await import("./daily-day-tests.mjs");
 dailySuite.register({ test, eq, ok, boot, sleep, read });
 dailySuite.registerPush({ test, eq, ok, boot, sleep, read });
 
+/* ═══════════ 6. СТАРТ ДНЯ ═══════════ */
+
+const dayStartSuite = await import("./daystart-tests.mjs");
+dayStartSuite.register({ test, eq, ok, boot, sleep, read });
+
+/* Синхронизация метки «старт дня» между устройствами. */
+const dayStartSyncSuite = await import("./daystart-sync-tests.mjs");
+dayStartSyncSuite.register({ test, eq, ok, boot, sleep, read });
+
 /* ─────────── запуск ─────────── */
 (async () => {
   /* ONLY=3,13 — прогнать только эти тесты (отладка); без переменной идут все */
