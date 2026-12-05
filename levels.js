@@ -82,11 +82,11 @@
 
   /* ═════════════ подсчёт XP из данных приложения ═════════════ */
 
-  const PART_KEYS = ["time", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
+  const PART_KEYS = ["time", "rest", "blocks", "days", "namaz", "gym", "lc", "streak", "ach"];
 
   function computeXp() {
-    const parts = { time: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
-    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0 };
+    const parts = { time: 0, rest: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, streak: 0, ach: 0 };
+    const stats = { minutes: 0, blocks: 0, days: 0, namaz: 0, gym: 0, lc: 0, workDays: 0, ach: 0, rests: 0 };
     const byDay = {}; // дата → XP из «датированных» источников (тренировки без даты)
 
     const add = (part, date, value) => {
@@ -107,6 +107,15 @@
       work.push(date);
       stats.minutes += minutes;
       add("time", date, Math.round(minutes * RULES.perMinute));
+
+      /* Старт дня: бонус за то, что день начат рано. Метка одна на день,
+         XP отдельно не хранится — считаем из неё при каждом пересчёте. */
+      const startedAtIso = (state.dayStartAt || {})[date];
+      const startBonus = startedAtIso ? startBonusFor(startedAtIso) : 0;
+      if (startBonus) {
+        add("rest", date, startBonus);
+        stats.rests++;
+      }
 
       BLOCKS.forEach((b) => {
         const lv = levelOf(date, b.id);
@@ -186,6 +195,11 @@
       toNext: next - x.total,
       tier: tierFor(level),
     };
+  }
+
+  /* Для тестов в Node: без DOM наружу отдаём то же, что нужен проверкам. */
+  if (typeof window !== "undefined") {
+    window.__vpLevels = { RULES, DAILY_GOAL, xpForLevel, levelFor, tierFor, TIERS, computeXp, buildModel };
   }
 
   if (typeof document === "undefined") {
@@ -353,6 +367,7 @@
   function rulesHTML() {
     const rows = [
       ["⏱", "Время работы", `${String(RULES.perMinute).replace(".", ",")} XP за минуту (${RULES.perMinute * 60} XP в час)`],
+      ["🌅", "Старт дня", `до 10:00 +${startBonusFor("2000-01-01T09:00:00")} XP · до 12:00 +${startBonusFor("2000-01-01T11:00:00")} XP · позже 0`],
       ["🧱", "Блок дня", `минимум +${RULES.block.min} · норма +${RULES.block.norm} · максимум +${RULES.block.max} (за каждый блок, не суммируется)`],
       ["✅", "День закрыт", `+${RULES.dayClosed} XP, когда выполнен режим дня (плохой, обычный, хороший)`],
       ["🕌", "Намаз", `+${RULES.namaz} XP за каждый, +${RULES.namazAll} XP за все пять в день`],
@@ -371,6 +386,7 @@
 
   const PART_META = [
     { k: "time", icon: "⏱", title: "Время работы", hint: (s) => (s.minutes ? fmtMinutes(s.minutes) : "пока нет") },
+    { k: "rest", icon: "🌅", title: "Старт дня", hint: (s) => `${s.rests} ${plural(s.rests, "ранний старт", "ранних старта", "ранних стартов")}` },
     { k: "blocks", icon: "🧱", title: "Закрытые блоки", hint: (s) => `${s.blocks} ${plural(s.blocks, "блок", "блока", "блоков")}` },
     { k: "days", icon: "✅", title: "Закрытые дни", hint: (s) => `${s.days} ${plural(s.days, "день", "дня", "дней")}` },
     { k: "namaz", icon: "🕌", title: "Намаз", hint: (s) => `${s.namaz} отметок` },
@@ -507,6 +523,7 @@
 
   const PART_LABEL = {
     time: "время",
+    rest: "старт дня",
     blocks: "блок закрыт",
     days: "день закрыт",
     namaz: "намаз",
