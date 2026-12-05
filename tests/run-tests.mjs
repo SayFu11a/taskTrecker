@@ -509,6 +509,11 @@ chestSuite.register({ test, eq, ok, boot, sleep, read });
 const eveningSuite = await import("./evening-tests.mjs");
 eveningSuite.register({ test, eq, ok, boot, sleep, read });
 
+/* ═══════════ 9. EDGE FUNCTION SEND-REMINDERS ═══════════ */
+
+const functionSuite = await import("./function-tests.mjs");
+functionSuite.register({ test, eq, ok });
+
 /* ─────────── запуск ─────────── */
 (async () => {
   /* ONLY=3,13 — прогнать только эти тесты (отладка); без переменной идут все */

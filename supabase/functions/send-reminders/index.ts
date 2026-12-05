@@ -8,6 +8,8 @@
 // и вечерний «Итоги дня» 18:00–19:00. Их текст зависит от настроек человека
 // (settings.day_plan), поэтому настройки читаются одним запросом по всем подписчикам.
 // Для проверки в любое время ?dry=1&at=HH:MM подменяет «сейчас» по МСК.
+// preview (готовый текст пуша) отдаётся только по секрету крона: в утреннем
+// слоте лежит план человека, а dry доступен без токена.
 //
 // verify_jwt = false: шлюз Supabase пропускает запрос, а проверка стоит внутри.
 //   крон     — Authorization: Bearer <PUSH_CRON_SECRET> (секрет продублирован в Vault);
@@ -346,9 +348,7 @@ Deno.serve(async (req) => {
   const targets = (subs ?? []).filter((r) => !skip.has(r.user_id as string));
 
   if (dry) {
-    /* preview — кому и с каким текстом ушло бы. По нему проверяют, что
-       утренний слой взял план за вчера, а не общий текст. */
-    return json({
+    const base = {
       dry: true,
       date: dateKey,
       mins,
@@ -358,7 +358,22 @@ Deno.serve(async (req) => {
       subscriptions: (subs ?? []).length,
       wouldSend: targets.length,
       skippedAlreadyDone: skip.size,
-      preview: targets.slice(0, 5).map((r) => ({ user: r.user_id, title: slot.title, body: bodyFor(r.user_id as string) })),
+    };
+
+    /* preview — готовый текст пуша для первых получателей. ТОЛЬКО по секрету
+       крона: у утреннего слота в тексте лежит план человека («Главное сегодня:
+       …»), а функция публичная (verify_jwt = false) и её адрес виден в sync.js.
+       Анонимный dry остаётся диагностикой: счётчики, без текстов и без user_id.
+       Внутри preview тоже нет user_id — только порядковый номер. */
+    if (!isCron) return json(base);
+
+    return json({
+      ...base,
+      preview: targets.slice(0, 5).map((r, i) => ({
+        n: i + 1,
+        title: slot.title,
+        body: bodyFor(r.user_id as string),
+      })),
     });
   }
 
