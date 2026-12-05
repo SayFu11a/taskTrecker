@@ -3,7 +3,7 @@
 const STORE_KEY = "vp-tracker-v1";
 
 /* Версия сборки — видна в профиле. Менять вместе с VERSION в sw.js. */
-const BUILD_LABEL = "сборка v45";
+const BUILD_LABEL = "сборка v46";
 
 const DEFAULT_STATE = {
   days: {},        // legacy: старые уровни { "2026-11-04": { ulbi: "norm" } }, только для миграции
@@ -22,6 +22,7 @@ const DEFAULT_STATE = {
   scheduleView: "detail", // "detail" | "coarse"
   achievements: {}, // { id: ISO-дата открытия }
   meta: {},         // { "2026-11-04": timestamp последнего изменения } — для синка
+  dayStartAt: {},   // { "2026-11-04": "2026-11-04T06:12:00.000Z" } первое рабочее действие дня, пишется один раз
 };
 
 /* structuredClone есть не везде (Safari < 15.4) — без него падал весь трекер */
@@ -373,6 +374,9 @@ function stampNow() {
 }
 
 function save(dirtyDate) {
+  /* метка «старт дня» должна попасть в localStorage вместе со всем остальным,
+     поэтому ставим её ДО saveLocalOnly */
+  if (!booting && typeof noteDayStart === "function") noteDayStart();
   saveLocalOnly();
   if (booting) return;
   /* Какой день менялся — знает вызывающий (writeMinutes, setBlockTimer и т.п.).
