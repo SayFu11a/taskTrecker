@@ -494,3 +494,97 @@ function startBonusFor(iso) {
   }
   return 0;
 }
+
+/* ── Сундук дня ──────────────────────────────────────────────────────
+   Награды, которые человек записывает себе сам («1 час CS»). Сундук
+   открывается, когда XP за день дошёл до цели дня, один раз в день.
+   XP за награду не начисляется: это не работа, а отдых.
+
+   Вес типа: обычная 80, редкая 20 (то есть редкая выпадает примерно
+   в каждом пятом сундуке). Если редких наград нет — берутся обычные. */
+const REWARD_WEIGHTS = { common: 80, rare: 20 };
+
+/* Порядок типов фиксирован: детерминированный выбор не должен зависеть
+   от порядка ключей объекта. */
+const REWARD_TIERS = ["common", "rare"];
+
+/* Хеш строки в 32-битное число (FNV-1a). Без Math.random: один и тот же
+   день и один и тот же состав списка дают один и тот же сундук на любом
+   устройстве. */
+function rewardsHash(str) {
+  let h = 0x811c9dc5;
+  const s = String(str);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    /* h * 16777619 без переполнения за пределы 32 бит */
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/* Какая награда выпадет за день. items: [{ id, text, tier }].
+   Возвращает награду или null, если список пуст.
+   Состав списка влияет на результат через отсортированные id — поэтому
+   добавление или удаление награды меняет выбор, а правка текста и порядок
+   в интерфейсе — нет. */
+function rewardForDay(dateKey, items) {
+  const list = Array.isArray(items) ? items.filter((i) => i && i.id) : [];
+  if (!list.length) return null;
+
+  /* Соль — состав списка, а не его порядок. */
+  const salt = list.map((i) => String(i.id)).sort().join(",");
+
+  /* Сначала тип: считаем бросок 0..99 и сравниваем с весом редких. */
+  const tierHash = rewardsHash("tier|" + dateKey + "|" + salt);
+  const roll = tierHash % (REWARD_WEIGHTS.common + REWARD_WEIGHTS.rare);
+
+  const rare = list.filter((i) => i.tier === "rare");
+  const common = list.filter((i) => i.tier !== "rare");
+
+  /* Какой пул играет. Считаем типом, а не ссылкой на массив: при пустом
+     «редких» сравнение ссылок совпадало с пустым массивом, и выбор зависел
+     от порядка элементов. Редких нет — берём обычные, иначе сундук мог бы
+     оказаться пустым. */
+  let poolTag = roll < REWARD_WEIGHTS.rare && rare.length ? "rare" : "common";
+  if (poolTag === "rare" && !rare.length) poolTag = "common";
+  let pool = poolTag === "rare" ? rare : common;
+  if (!pool.length) {
+    poolTag = "rare";
+    pool = rare;
+  }
+  if (!pool.length) return null;
+
+  /* Порядок внутри пула фиксируем по id: иначе «поменять местами две
+     награды в профиле» меняло бы результат, а выбор должен зависеть
+     только от даты и состава. */
+  const ordered = [...pool].sort((x, y) => String(x.id).localeCompare(String(y.id)));
+  const pickHash = rewardsHash("pick|" + dateKey + "|" + salt + "|" + poolTag);
+  return ordered[pickHash % ordered.length] || null;
+}
+
+/* ── Вечерние итоги и план на завтра ────────────────────────────────
+   С 18:00 на «Дне» появляется карточка «Итоги дня»: короткая сводка
+   и одна строка плана на завтра. План пишется бонусным окном:
+   записал до 21:00 — +10, до 23:00 — +5, позже — 0.
+   Переписывание плана бонус не увеличивает: он считается по первой записи. */
+const EVENING_FROM = "18:00";
+
+const EVENING_WINDOWS = [
+  { until: "21:00", xp: 10 },
+  { until: "23:00", xp: 5 },
+];
+
+/* Чистая функция: ISO первой записи плана → XP. Без state и document.
+   Границы те же, что у старта дня: окно закрывается «строго до». */
+function eveningBonusFor(iso) {
+  if (typeof iso !== "string" || !iso.trim()) return 0;
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  const d = new Date(ts);
+  const mins = d.getHours() * 60 + d.getMinutes();
+  for (const w of EVENING_WINDOWS) {
+    const [h, m] = w.until.split(":").map(Number);
+    if (mins < h * 60 + m) return w.xp;
+  }
+  return 0;
+}

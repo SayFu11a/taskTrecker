@@ -343,6 +343,163 @@ function mergeDayStartAt(local, remote) {
   return { merged, localWon };
 }
 
+/* Награды из сундука. Три правила, по одному на каждую часть:
+   1) items — берётся у версии с более поздним itemsAt (кто позже правил
+      список, тот и прав): иначе правка на телефоне откатилась бы с ПК;
+   2) opened — по каждой дате побеждает запись с более ранним at
+      (награда уже выпала, «переоткрыть» день нельзя);
+   3) used — «использована» хоть на одном устройстве, значит использована
+      (local || remote): нажатие на телефоне не должно оживать на ПК.
+   Старые открытия ни одна сторона не теряет. */
+function mergeRewards(local, remote) {
+  const a = local && typeof local === "object" ? local : {};
+  const b = remote && typeof remote === "object" ? remote : {};
+  let localWon = false;
+
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const time = (v) => {
+    const t = typeof v === "string" ? new Date(v).getTime() : NaN;
+    return Number.isFinite(t) ? t : null;
+  };
+
+  /* ── items: побеждает более поздний itemsAt ── */
+  const itemsA = Array.isArray(a.items) ? a.items : [];
+  const itemsB = Array.isArray(b.items) ? b.items : [];
+  const atA = num(a.itemsAt);
+  const atB = num(b.itemsAt);
+  let items;
+  let itemsAt;
+  if (atA > atB) {
+    items = itemsA;
+    itemsAt = atA;
+    localWon = true;
+  } else if (atB > atA) {
+    items = itemsB;
+    itemsAt = atB;
+  } else {
+    /* одна и та же минута правки: сравниваем состав, чтобы не мигало */
+    const same = JSON.stringify(itemsA) === JSON.stringify(itemsB);
+    items = same || itemsA.length >= itemsB.length ? itemsA : itemsB;
+    itemsAt = atA;
+    if (!same && itemsA.length > itemsB.length) localWon = true;
+  }
+
+  /* ── opened: по каждой дате — более ранний at, used = local || remote ── */
+  const openA = a.opened && typeof a.opened === "object" ? a.opened : {};
+  const openB = b.opened && typeof b.opened === "object" ? b.opened : {};
+  const opened = {};
+  [...new Set([...Object.keys(openA), ...Object.keys(openB)])].forEach((date) => {
+    const ra = openA[date];
+    const rb = openB[date];
+    const ta = ra ? time(ra.at) : null;
+    const tb = rb ? time(rb.at) : null;
+
+    if (!ra && !rb) return;
+    if (ra && !rb) {
+      opened[date] = { ...ra };
+      localWon = true;
+      return;
+    }
+    if (rb && !ra) {
+      opened[date] = { ...rb };
+      return;
+    }
+    /* Обе стороны знают день. Раньше выпавшая награда — настоящая:
+       её нельзя заменить более поздним «переоткрытием». */
+    let winner = rb;
+    let loser = ra;
+    if (ta !== null && (tb === null || ta < tb)) {
+      winner = ra;
+      loser = rb;
+      localWon = true;
+    } else if (ta !== null && tb !== null && ta === tb) {
+      /* одинаковое время: берём локальную запись как есть */
+      winner = ra;
+      loser = rb;
+    }
+    const used = Boolean(winner.used || loser.used);
+    opened[date] = { ...winner };
+    if (used) opened[date].used = true;
+    else delete opened[date].used;
+    /* «использовано» пришло с другой стороны — её состояние тоже надо дослать */
+    if (used && !winner.used) localWon = true;
+  });
+
+  return { merged: { items, itemsAt, opened }, localWon };
+}
+
+/* План на завтра. Правила на каждую дату:
+   • at — более ранний (по нему считается бонус; «переписать позже» не должно
+     отнимать уже заработанное);
+   • text и block — у записи с более поздним editedAt (последняя правка
+     побеждает, иначе на телефоне остался бы старый текст).
+   localWon = true, когда победил локальный вариант: тогда план надо дослать. */
+function mergeDayPlan(local, remote) {
+  const a = local && typeof local === "object" ? local : {};
+  const b = remote && typeof remote === "object" ? remote : {};
+  const merged = {};
+  let localWon = false;
+
+  const time = (v) => {
+    const t = typeof v === "string" ? new Date(v).getTime() : NaN;
+    return Number.isFinite(t) ? t : null;
+  };
+
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].forEach((date) => {
+    const ra = a[date];
+    const rb = b[date];
+    if (!ra && !rb) return;
+    if (ra && !rb) {
+      merged[date] = { ...ra };
+      localWon = true;
+      return;
+    }
+    if (rb && !ra) {
+      merged[date] = { ...rb };
+      return;
+    }
+
+    const atA = time(ra.at);
+    const atB = time(rb.at);
+    const edA = time(ra.editedAt);
+    const edB = time(rb.editedAt);
+
+    /* at — ранний; при равенстве или отсутствии берём локальный. */
+    let at = ra.at;
+    if (atA === null) at = rb.at;
+    else if (atB !== null && atB < atA) at = rb.at;
+    else if (atA && atB !== null && atA === atB) at = ra.at;
+
+    /* text и block — у записи с более поздним editedAt. */
+    let winner = ra;
+    let loser = rb;
+    if (edA === null || (edB !== null && edB > edA)) {
+      winner = rb;
+      loser = ra;
+    } else if (edA !== null && edB !== null && edA === edB) {
+      winner = ra;
+      loser = rb;
+    }
+
+    const out = {
+      text: winner.text || loser.text || "",
+      block: winner.block || loser.block || "",
+      at,
+      editedAt: winner.editedAt || loser.editedAt || at,
+    };
+    merged[date] = out;
+
+    /* Победил локальный editedAt или локальный at — нужно дослать. */
+    const localText = winner === ra;
+    const localAt = out.at === ra.at;
+    if ((localText && edA !== null && (edB === null || edA > edB)) || (localAt && atA !== null && (atB === null || atA < atB))) {
+      localWon = true;
+    }
+  });
+
+  return { merged, localWon };
+}
+
 function mergeDay(localDay, remoteDay, localAt, remoteAt) {
   const out = {};
   const local = localDay || {};
@@ -544,6 +701,8 @@ function settingsSnapshot() {
     namaz_on: state.namazOn !== false,
     gym: state.gym || {},
     day_start_at: state.dayStartAt || {},
+    rewards: state.rewards || {},
+    day_plan: state.dayPlan || {},
   });
 }
 
@@ -571,67 +730,84 @@ function noteSettingsPushed() {
    («Could not find the ... column») или ругается текстом на schema cache.
    Тогда отправляем настройки без неё — остальное должно доехать. */
 function isMissingDayStartColumn(error) {
+  return isMissingColumn(error, "day_start_at");
+}
+
+/* Сервер не знает колонку (нет миграции): PostgREST отвечает PGRST204 или
+   ругается текстом на schema cache. Возвращаем имя колонки, чтобы повтор
+   отправил настройки без неё, — из-за одной новой колонки остальные
+   настройки ломаться не должны. */
+function isMissingColumn(error, column) {
   if (!error) return false;
   const code = String(error.code || "");
   const text = String(error.message || "") + " " + String(error.details || "") + " " + String(error.hint || "");
-  if (code === "PGRST204") return true;
-  if (!/day_start_at/i.test(text)) return false;
-  return /column|schema cache|does not exist|не существует/i.test(text);
+  const named = new RegExp(column, "i").test(text) && /column|schema cache|does not exist|не существует/i.test(text);
+  if (code === "PGRST204") return named || !column;
+  return named;
+}
+
+/* Строка настроек для upsert. Исключаем колонки, которых нет в базе,
+   чтобы старая база не мешала сохранять всё остальное. */
+function settingsRow(userId, skip = []) {
+  const row = {
+    user_id: userId,
+    week: state.week,
+    schedule_view: state.scheduleView,
+    achievements: state.achievements || {},
+    leetcode: state.leetcode || [],
+    namaz: state.namaz || {},
+    namaz_on: state.namazOn !== false,
+    /* Тренировки жили только в localStorage — на телефоне их не было. */
+    gym: state.gym || {},
+    /* Метка «старт дня»: побеждает ранняя, обе стороны уже слиты. */
+    day_start_at: state.dayStartAt || {},
+    /* Награды из сундука: список, время правки и открытые дни. */
+    rewards: state.rewards || {},
+    /* План на завтра: ключ — день записи, план — на следующий. */
+    day_plan: state.dayPlan || {},
+    updated_at: new Date().toISOString(),
+  };
+  skip.forEach((col) => delete row[col]);
+  return row;
 }
 
 async function pushSettings({ force = false } = {}) {
   if (!sb || !session) return;
   if (!force && settingsPushedBefore()) return;
   try {
-    const { error } = await sb.from("settings").upsert(
-      {
-        user_id: session.user.id,
-        week: state.week,
-        schedule_view: state.scheduleView,
-        achievements: state.achievements || {},
-        leetcode: state.leetcode || [],
-        namaz: state.namaz || {},
-        namaz_on: state.namazOn !== false,
-        /* Тренировки жили только в localStorage — на телефоне их не было. */
-        gym: state.gym || {},
-        /* Метка «старт дня»: побеждает ранняя, поэтому обе стороны слиты. */
-        day_start_at: state.dayStartAt || {},
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" }
-    );
-    /* Колонки может ещё не быть (старая база). Настройки из-за одной
-       метки ломаться не должны: повторяем без неё. */
-    if (isMissingDayStartColumn(error)) {
-      const retry = await sb.from("settings").upsert(
-        {
-          user_id: session.user.id,
-          week: state.week,
-          schedule_view: state.scheduleView,
-          achievements: state.achievements || {},
-          leetcode: state.leetcode || [],
-          namaz: state.namaz || {},
-          namaz_on: state.namazOn !== false,
-          gym: state.gym || {},
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-      if (!retry.error) {
+    let skip = [];
+    let error = null;
+    /* До трёх попыток: без day_start_at, без rewards, без обеих.
+       Порядок проверок — по одной колонке за раз, чтобы понять, чего нет. */
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { error: err } = await sb.from("settings").upsert(settingsRow(session.user.id, skip), { onConflict: "user_id" });
+      error = err;
+      if (!error) {
         noteSettingsPushed();
         return;
       }
-      console.warn("Настройки не ушли без day_start_at", retry.error);
+      if (isMissingColumn(error, "day_start_at") && !skip.includes("day_start_at")) {
+        skip = [...skip, "day_start_at"];
+        console.warn("Настройки без day_start_at: в базе нет колонки, повторяю");
+        continue;
+      }
+      if (isMissingColumn(error, "rewards") && !skip.includes("rewards")) {
+        skip = [...skip, "rewards"];
+        console.warn("Настройки без rewards: в базе нет колонки, повторяю");
+        continue;
+      }
+      if (isMissingColumn(error, "day_plan") && !skip.includes("day_plan")) {
+        skip = [...skip, "day_plan"];
+        console.warn("Настройки без day_plan: в базе нет колонки, повторяю");
+        continue;
+      }
+      break;
     }
     /* ошибку нельзя молча глотать: иначе «настройки не сохраняются» выглядит
        как будто всё в порядке */
-    if (error) {
-      console.warn("Настройки не ушли", error);
-      lastAuthError = "Настройки не сохранились на сервере: " + (error.message || "ошибка");
-      renderAccount();
-      return;
-    }
-    noteSettingsPushed();
+    console.warn("Настройки не ушли", error);
+    lastAuthError = "Настройки не сохранились на сервере: " + ((error && error.message) || "ошибка");
+    renderAccount();
   } catch (e) {
     console.warn("Настройки не ушли", e);
   }
@@ -675,10 +851,25 @@ async function pullSettings() {
       state.dayStartAt = r.merged;
       dayStartLocalWon = r.localWon;
     }
-    /* Наша метка раньше серверной (или сервер этой даты не знает) — её надо
-       дослать. Снимок «уже отправлено» здесь НЕ обновляем: иначе pushSettings
-       решит, что отправлять нечего, и метка останется только на устройстве. */
-    if (dayStartLocalWon) {
+    /* Награды из сундука: список, время правки и открытые дни. */
+    let rewardsLocalWon = false;
+    if (data.rewards && typeof data.rewards === "object" && !Array.isArray(data.rewards)) {
+      const r = mergeRewards(state.rewards || {}, data.rewards);
+      state.rewards = r.merged;
+      rewardsLocalWon = r.localWon;
+    }
+    /* План на завтра: at — ранний, текст — по последней правке. */
+    let dayPlanLocalWon = false;
+    if (data.day_plan && typeof data.day_plan === "object" && !Array.isArray(data.day_plan)) {
+      const r = mergeDayPlan(state.dayPlan || {}, data.day_plan);
+      state.dayPlan = r.merged;
+      dayPlanLocalWon = r.localWon;
+    }
+    /* Наша метка раньше серверной (или сервер этой даты не знает), либо наш
+       список наград свежее — это надо дослать. Снимок «уже отправлено» здесь
+       НЕ обновляем: иначе pushSettings решит, что отправлять нечего, и правка
+       останется только на устройстве. */
+    if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon) {
       if (typeof syncSoon === "function") syncSoon();
     } else {
       /* то, что пришло с сервера, повторно отправлять не нужно */
