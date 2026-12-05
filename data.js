@@ -469,3 +469,25 @@ const ACHIEVEMENTS = [
     check: (p) => p.closedDays >= 30,
   },
 ];
+
+/* ── Старт дня ───────────────────────────────────────────────────────
+   Бонус XP за первое рабочее действие дня. Берётся первое окно, в которое
+   попал момент старта (строго «до» времени). Позже последнего окна бонуса
+   нет, но день от этого не пропадает. Время локальное, по часам устройства. */
+const START_WINDOWS = [
+  { until: "10:00", xp: 15 },
+  { until: "12:00", xp: 8 },
+];
+
+/* Чистая функция: ISO-время старта → XP. Без доступа к state и document. */
+function startBonusFor(iso) {
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  const d = new Date(ts);
+  const mins = d.getHours() * 60 + d.getMinutes();
+  for (const w of START_WINDOWS) {
+    const [h, m] = w.until.split(":").map(Number);
+    if (mins < h * 60 + m) return w.xp;
+  }
+  return 0;
+}
