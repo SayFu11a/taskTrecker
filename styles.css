@@ -2505,3 +2505,128 @@ input::placeholder { color: #626880; }
   .evening-stat + .evening-stat { border-left: 0; padding-left: 0; }
   .evening-btn { width: 100%; }
 }
+
+/* ─────────── стена прогресса ───────────
+   Год по дням: 53 недели × 7 дней, колонки — недели (пн сверху).
+   Прокрутка по горизонтали: на телефоне видна текущая неделя. */
+
+.wall-card h3 { margin-bottom: 4px; }
+
+.wall-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 12px;
+  font-size: 13px;
+  color: var(--muted, #8b93a7);
+}
+
+.wall-summary b { color: var(--text, #e8ecf5); font-size: 16px; }
+
+.wall-scroll {
+  overflow-x: auto;
+  padding-bottom: 6px;
+  /* свежие недели — справа, туда и прокручиваем при отрисовке */
+  scroll-behavior: smooth;
+}
+
+.wall-inner { display: inline-block; min-width: 100%; }
+
+.wall-months,
+.wall-body { display: flex; gap: 4px; }
+
+.wall-months { margin-bottom: 4px; }
+
+.wall-months-pad { width: 22px; flex: 0 0 22px; }
+
+.wall-month {
+  flex: 0 0 12px;
+  width: 12px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--muted, #8b93a7);
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.wall-weekdays {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 0 0 22px;
+  width: 22px;
+  padding-right: 4px;
+}
+
+.wall-wd {
+  height: 12px;
+  font-size: 9px;
+  line-height: 12px;
+  color: var(--muted, #8b93a7);
+}
+
+.wall-grid { display: flex; gap: 4px; }
+
+.wall-week {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 0 0 12px;
+}
+
+.wall-cell {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wall-0 { background: rgba(255, 255, 255, 0.07); }
+.wall-1 { background: #3b6ea5; }
+.wall-2 { background: #7c5cd6; }
+.wall-3 { background: #e0b33c; }
+
+.wall-future { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+
+.wall-week-now .wall-cell { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); }
+
+.wall-week .wall-cell { cursor: pointer; }
+.wall-future, .wall-week .wall-future { cursor: default; }
+
+.wall-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.wall-legend .wall-cell { width: 11px; height: 11px; }
+
+/* ─────────── недели жизни ─────────── */
+
+.life-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
+.life-form input { max-width: 180px; }
+
+.life-grid { display: flex; flex-direction: column; gap: 2px; overflow-x: auto; }
+
+.life-row { display: flex; gap: 2px; }
+
+.life-cell {
+  flex: 0 0 auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.life-lived { background: rgba(124, 92, 214, 0.85); }
+.life-now { background: #e0b33c; box-shadow: 0 0 0 1px rgba(224, 179, 60, 0.55); }
+
+@media (max-width: 620px) {
+  .wall-summary { font-size: 12px; gap: 4px 12px; }
+  .wall-cell { width: 10px; height: 10px; }
+  .wall-month { flex-basis: 10px; width: 10px; }
+  .wall-week { flex-basis: 10px; }
+  .life-cell { width: 3px; height: 3px; }
+}

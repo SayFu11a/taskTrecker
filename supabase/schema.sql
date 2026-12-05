@@ -30,6 +30,7 @@ create table if not exists public.settings (
   day_start_at  jsonb       not null default '{}'::jsonb,
   rewards       jsonb       not null default '{}'::jsonb,
   day_plan      jsonb       not null default '{}'::jsonb,
+  life          jsonb       not null default '{}'::jsonb,
   updated_at    timestamptz not null default now()
 );
 
@@ -43,6 +44,8 @@ alter table public.settings add column if not exists day_start_at jsonb not null
 alter table public.settings add column if not exists rewards       jsonb not null default '{}'::jsonb;
 -- План на завтра: { "день записи": { text, block, at, editedAt } }.
 alter table public.settings add column if not exists day_plan      jsonb not null default '{}'::jsonb;
+-- Дата рождения для календаря недель жизни: { birth: "YYYY-MM-DD", at }.
+alter table public.settings add column if not exists life          jsonb not null default '{}'::jsonb;
 
 -- ─────────── подписки на push ───────────
 create table if not exists public.push_subscriptions (
