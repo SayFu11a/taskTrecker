@@ -2608,9 +2608,52 @@ input::placeholder { color: #626880; }
 .life-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
 .life-form input { max-width: 180px; }
 
-.life-grid { display: flex; flex-direction: column; gap: 2px; overflow-x: auto; }
+/* Сетка с подписями осей: возраст слева «прилипает» при прокрутке,
+   номера недель года — сверху, они едут вместе с клетками. */
+.life-grid-wrap { display: flex; gap: 6px; align-items: flex-start; }
 
-.life-row { display: flex; gap: 2px; }
+.life-age-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 26px;
+  position: sticky;
+  left: 0;
+  background: inherit;
+  z-index: 2;
+}
+
+.life-age {
+  display: block;
+  height: 4px;
+  line-height: 4px;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted, #8b93a7);
+  text-align: right;
+}
+
+.life-grid-scroll { overflow-x: auto; padding-bottom: 4px; }
+
+.life-week-nums { display: flex; gap: 2px; margin-bottom: 3px; }
+
+.life-wnum-pad { flex: 0 0 0; }
+
+.life-wnum {
+  flex: 0 0 4px;
+  width: 4px;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--muted, #8b93a7);
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.life-grid { display: flex; flex-direction: column; gap: 2px; }
+
+.life-row { display: flex; gap: 2px; align-items: center; }
+
+.life-week-cells { display: flex; gap: 2px; }
 
 .life-cell {
   flex: 0 0 auto;
@@ -2623,10 +2666,83 @@ input::placeholder { color: #626880; }
 .life-lived { background: rgba(124, 92, 214, 0.85); }
 .life-now { background: #e0b33c; box-shadow: 0 0 0 1px rgba(224, 179, 60, 0.55); }
 
+/* ── эпохи: восемь цветов палитры ──
+   Прожитые недели эпохи — полным цветом, будущие — бледным (25 %). */
+.life-ep-c1 { background: #3b6ea5; }
+.life-ep-c2 { background: #2f9e9e; }
+.life-ep-c3 { background: #4f9d52; }
+.life-ep-c4 { background: #8a9a2f; }
+.life-ep-c5 { background: #d99a2b; }
+.life-ep-c6 { background: #d4643f; }
+.life-ep-c7 { background: #c2507e; }
+.life-ep-c8 { background: #8b5cc7; }
+
+.life-ep-future { opacity: 0.25; }
+.life-ep-past { opacity: 1; }
+
+/* Веха на сетке: кружок поверх клетки недели. */
+.life-cell { position: relative; }
+
+.life-mark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* Легенда, списки и формы эпох и вех */
+.life-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; }
+
+.life-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+
+.life-chip {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: 0 0 10px;
+}
+
+.life-block { margin-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.07); padding-top: 12px; }
+
+.life-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+.life-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+
+.life-item-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.life-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  flex: 0 0 6px;
+}
+
+.life-form-epoch input#epochName,
+.life-form-mark input#markText { flex: 1 1 160px; min-width: 0; }
+
+.life-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.life-color-pick { display: inline-flex; cursor: pointer; }
+.life-color-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.life-color-pick .life-chip { width: 18px; height: 18px; border-radius: 4px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.life-color-pick input:checked + .life-chip { box-shadow: 0 0 0 2px #fff; }
+
 @media (max-width: 620px) {
   .wall-summary { font-size: 12px; gap: 4px 12px; }
   .wall-cell { width: 10px; height: 10px; }
   .wall-month { flex-basis: 10px; width: 10px; }
   .wall-week { flex-basis: 10px; }
   .life-cell { width: 3px; height: 3px; }
+  .life-wnum { flex-basis: 3px; width: 3px; }
+  .life-age-col { flex-basis: 22px; }
+  .life-age { font-size: 8px; }
 }

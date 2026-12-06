@@ -686,12 +686,13 @@ async function pushAll({ all = false } = {}) {
   if (typeof clearDirtyDays === "function") clearDirtyDays(rows.map((r) => r.date), sentVersions);
 }
 
-/* Дата рождения для календаря недель жизни. Хранится как
-   { birth: "YYYY-MM-DD", at } — побеждает версия с более поздним at:
-   дату правят редко, и «кто последний, тот и прав» здесь честнее.
-   localWon = true, когда победила наша версия (или сервер её не знает) —
-   тогда дату надо дослать. Сравниваем время правки, а не само значение:
-   иначе при равном at телефон с другим часовым поясом перетирал бы сервер. */
+/* Жизнь: дата рождения, эпохи и вехи. Три независимые части, каждая со
+   своим at — правка эпох не должна перебивать более свежую дату рождения
+   с другого устройства, и наоборот. Побеждает более позднее at своей части;
+   при равенстве и при отсутствии серверной части — наша (иначе каждый pull
+   перетирал бы локальную правку серверной копией).
+   localWon = true, если хоть одна часть осталась за нами: тогда её надо
+   дослать. Старые данные без epochs и marks считаются пустыми списками. */
 function mergeLife(local, remote) {
   const a = local && typeof local === "object" ? local : {};
   const b = remote && typeof remote === "object" ? remote : {};
@@ -702,22 +703,76 @@ function mergeLife(local, remote) {
   };
   const birth = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
 
+  /* Список: валидные записи с уникальными id. Сервер мог отдать мусор. */
+  const list = (v, check) => (Array.isArray(v) ? v.filter((it) => it && typeof it === "object" && check(it)) : []);
+  const epochOk = (e) => typeof e.id === "string" && typeof e.name === "string" && typeof e.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.start);
+  const markOk = (m) => typeof m.id === "string" && typeof m.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(m.date);
+
+  const partIn = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+
+  let localWon = false;
+
+  /* ── дата рождения ── */
   const atA = time(a.at);
   const atB = time(b.at);
   const hasA = Boolean(birth(a.birth));
   const hasB = Boolean(birth(b.birth));
+  let birthRec;
+  if (hasA && !hasB) {
+    birthRec = { birth: birth(a.birth), at: atA };
+    localWon = true;
+  } else if (hasB && !hasA) {
+    birthRec = { birth: birth(b.birth), at: atB };
+  } else if (!hasA && !hasB) {
+    birthRec = { birth: "", at: Math.max(atA, atB) };
+  } else if (atB > atA) {
+    birthRec = { birth: birth(b.birth), at: atB };
+  } else {
+    birthRec = { birth: birth(a.birth), at: atA };
+    localWon = true;
+  }
 
-  /* Ни у кого нет даты — пусто. */
-  if (!hasA && !hasB) return { merged: { birth: "", at: Math.max(atA, atB) }, localWon: false };
+  /* ── списки: эпохи и вехи — по тому же правилу, но со своим at ── */
+  const mergePart = (name, check) => {
+    const pa = partIn(a[name]);
+    const pb = partIn(b[name]);
+    const ta = time(pa.at);
+    const tb = time(pb.at);
+    const ia = list(pa.items, check);
+    const ib = list(pb.items, check);
 
-  /* Дата только у одной стороны: она и побеждает. */
-  if (hasA && !hasB) return { merged: { birth: birth(a.birth), at: atA }, localWon: true };
-  if (hasB && !hasA) return { merged: { birth: birth(b.birth), at: atB }, localWon: false };
+    /* at нет ни там ни там — списки сливаем по id, иначе потеряем записи,
+       добавленные до появления этой версии. */
+    if (!ta && !tb) {
+      const seen = new Set();
+      const items = [];
+      [...ia, ...ib].forEach((it) => {
+        if (seen.has(it.id)) return;
+        seen.add(it.id);
+        items.push(it);
+      });
+      if (items.length && ia.length) localWon = true;
+      return { items, at: 0 };
+    }
 
-  /* Обе есть: свежее at. При равенстве — наша, чтобы не перетирать её
-     серверной копией при каждом pull. */
-  if (atB > atA) return { merged: { birth: birth(b.birth), at: atB }, localWon: false };
-  return { merged: { birth: birth(a.birth), at: atA }, localWon: true };
+    if (tb > ta) return { items: ib, at: tb };
+    if (ta > tb) {
+      if (ia.length || ib.length) localWon = true;
+      return { items: ia, at: ta };
+    }
+    /* Равное время: наша версия, но записи сервера, которых у нас нет,
+       не выбрасываем — они могли прийти с другого устройства. */
+    const seen = new Set(ia.map((it) => it.id));
+    const extra = ib.filter((it) => !seen.has(it.id));
+    const items = [...ia, ...extra];
+    if (extra.length || ia.length || ib.length) localWon = true;
+    return { items, at: ta };
+  };
+
+  const epochs = mergePart("epochs", epochOk);
+  const marks = mergePart("marks", markOk);
+
+  return { merged: { ...birthRec, epochs, marks }, localWon };
 }
 
 /* Настройки — отдельная строка. Отправляем, только если они реально

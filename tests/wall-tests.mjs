@@ -144,7 +144,143 @@ export function register({ test, eq, ok, boot, sleep }) {
     ok(/invalid/.test(w.eval(`JSON.stringify(writeLife("2026-02-30"))`)), "30 февраля принято");
   });
 
-  /* ═══════════ §4. СЛИЯНИЕ ═══════════ */
+  /* ═══════════ §4. ЭПОХИ ═══════════ */
+
+  test("стена: эпохи красят недели от своего начала, границы и перекрытие верные", async () => {
+    const { w } = await boot();
+    /* Три эпохи подряд: школа → универ → работа. */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, epochs: { items: [
+      { id: "a", name: "школа",  start: "2001-09-01", color: "c1" },
+      { id: "b", name: "универ", start: "2013-09-01", color: "c3" },
+      { id: "c", name: "работа", start: "2020-02-01", color: "c6" },
+    ], at: 2 }, marks: { items: [], at: 0 } }; lifeState()`);
+    const epochOn = (d) => w.eval(`(function(){ const r = epochAt(${JSON.stringify(d)}); return r ? r.epoch.name : null; })()`);
+
+    /* Границы: эпоха начинается в свой день и держится до дня перед следующей. */
+    eq(epochOn("2001-08-31"), null, "день до первой эпохи покрашен");
+    eq(epochOn("2001-09-01"), "школа", "первый день эпохи не покрашен");
+    eq(epochOn("2013-08-31"), "школа", "последний день школы");
+    eq(epochOn("2013-09-01"), "универ", "первый день универа");
+    eq(epochOn("2020-01-31"), "универ", "последний день универа");
+    eq(epochOn("2020-02-01"), "работа", "первый день работы");
+    eq(epochOn("2026-12-05"), "работа", "последняя эпоха тянется до сегодня");
+
+    /* Перекрытие: вторая эпоха начинается внутри первой — первая обрезается. */
+    w.eval(`state.life.epochs.items.push({ id: "d", name: "подработка", start: "2015-03-01", color: "c5" }); lifeState()`);
+    eq(epochOn("2015-02-28"), "универ", "до перекрытия");
+    eq(epochOn("2015-03-01"), "подработка", "перекрытие не сработало");
+    eq(epochOn("2019-12-31"), "подработка", "перекрытие не держится");
+    eq(epochOn("2020-02-01"), "работа", "после перекрытия");
+
+    /* Одно начало на две эпохи — побеждает последняя добавленная,
+       но сетка не падает и красит ровно один цвет. */
+    w.eval(`state.life.epochs.items.push({ id: "e", name: "то же начало", start: "2020-02-01", color: "c7" }); lifeState()`);
+    ok(["работа", "то же начало"].includes(epochOn("2020-02-01")), "одно начало сломало выбор");
+
+    /* Будущее — бледное, прожитое — полным цветом. */
+    w.eval(`state.life.epochs.items.push({ id: "f", name: "планы", start: "2030-01-01", color: "c8" }); lifeState()`);
+    /* До перекрытия (2015-03-01) в силе ещё «универ» — c3. */
+    eq(w.eval(`JSON.stringify(epochCell("2015-01-01", "2026-12-05"))`), JSON.stringify({ color: "c3", future: false }), "прошлое не полным цветом");
+    eq(w.eval(`JSON.stringify(epochCell("2031-01-01", "2026-12-05"))`), JSON.stringify({ color: "c8", future: true }), "будущее не бледное");
+
+    /* И на реальной сетке. Клетка — начало недели, поэтому цвет каждой
+       недели считается по её понедельнику, а не по любому дню внутри:
+       неделя, начавшаяся 2013-08-29, ещё «школа», хотя её конец уже в
+       «универе». Это ожидаемо и легко проверяется по датам. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(120);
+    const card = w.document.getElementById("lifeCard");
+    const cells = JSON.parse(w.eval(`JSON.stringify(lifeGrid("1995-06-15", todayKey()).years.flat().map((c) => ({ key: c.key, epoch: c.epoch, future: c.future })))`));
+    const colored = cells.filter((c) => c.epoch);
+    ok(colored.length > 4000, `покрашено слишком мало недель: ${colored.length}`);
+
+    /* Каждая клетка покрашена ровно по своему началу недели. Ожидание
+       считаем одним вызовом, а не 4680 раз — иначе тест ползёт. */
+    const expected = JSON.parse(w.eval(
+      `JSON.stringify(${JSON.stringify(cells.map((c) => c.key))}.map((k) => { if (!k) return null; const r = epochAt(k); return r ? r.epoch.color : null; }))`
+    ));
+    const wrong = cells.filter((c, i) => c.epoch !== expected[i]);
+    eq(wrong.length, 0, `клетки покрашены не по своему понедельнику: ${wrong.slice(0, 3).map((x) => x.key).join(", ")}`);
+
+    /* Граница эпохи на сетке: неделя 2013-08-29 — ещё школа, 2013-09-05 — уже универ. */
+    const at = (k) => cells.find((c) => c.key === k).epoch;
+    eq(at("2013-08-29"), "c1", "последняя неделя школы покрашена не в её цвет");
+    eq(at("2013-09-05"), "c3", "первая неделя универа покрашена не в её цвет");
+
+    ok(card.querySelectorAll(".life-ep-future").length > 0, "нет бледных клеток будущего");
+    const legend = [...card.querySelectorAll(".life-legend-item")].map((x) => x.textContent.trim());
+    ok(legend.includes("школа") && legend.includes("планы"), `легенда неполная: ${legend.join(", ")}`);
+
+    /* Эпоха без названия или с неверной датой не добавляется. */
+    eq(w.eval(`addEpoch("", "2020-01-01", "c1")`), null, "эпоха без названия");
+    eq(w.eval(`addEpoch("имя", "2020-02-30", "c1")`), null, "несуществующая дата");
+    /* Лишний цвет из палитры уходит в первый. */
+    w.eval(`addEpoch("серая", "2024-01-01", "нет-такого")`);
+    const colors = w.eval(`JSON.stringify(lifeEpochs().map((e) => e.color))`);
+    ok(colors.includes("c1"), "неизвестный цвет не заменён на первый");
+  });
+
+  /* ═══════════ §5. ВЕХИ ═══════════ */
+
+  test("стена: веха встаёт на свою неделю жизни и показывает текст по нажатию", async () => {
+    const { w } = await boot();
+    const birth = "1995-06-15";
+    w.eval(`state.life = { birth: ${JSON.stringify(birth)}, at: 1, epochs: { items: [], at: 0 }, marks: { items: [], at: 0 } }; lifeState()`);
+
+    /* Позиция по дате: ровно неделя от рождения, год и день рождения. */
+    /* Второй аргумент — дата рождения; по умолчанию та, что в состоянии.
+       Раньше хелпер принимал только дату, и проверка «без даты рождения»
+       молча считала недели от нормальной даты. */
+    const week = (d, b = birth) =>
+      w.eval(`markWeekIndex(${JSON.stringify(d)}, ${b === undefined ? "undefined" : JSON.stringify(b)})`);
+    eq(week(birth), 0, "день рождения — нулевая неделя");
+    eq(week("1995-06-21"), 0, "6 дней — ещё нулевая неделя");
+    eq(week("1995-06-22"), 1, "7 дней — первая неделя");
+    eq(week("1996-06-15"), 52, "ровно год — 52 недели");
+    /* 31 год — это не ровно 31 × 52: високосные дни дают лишние недели.
+       Считаем точно: 11323 дня с рождения. */
+    eq(week("2026-06-15"), 1617, "31 год — 1617 недель");
+    eq(week("1995-06-14"), null, "дата до рождения");
+    eq(week("2020-01-01", "не дата"), null, "неверная дата рождения");
+    eq(week("2020-01-01", ""), null, "пустая дата рождения");
+    eq(w.eval(`markWeekIndex("2020-01-01")`), null, "дата рождения не передана");
+
+    /* Добавление: текст длиннее 60 обрезается, пустое не проходит,
+       точный дубль не плодится. */
+    const long = "я".repeat(80);
+    w.eval(`addMark("2021-03-01", ${JSON.stringify(long)})`);
+    eq(w.eval(`state.life.marks.items[0].text.length`), 60, "текст не обрезан до 60");
+    eq(w.eval(`addMark("2021-03-01", "   ")`), null, "пустая веха добавилась");
+    w.eval(`addMark("2021-03-01", ${JSON.stringify(long)})`);
+    eq(w.eval(`state.life.marks.items.length`), 1, "точный дубль добавился второй раз");
+
+    /* На сетке: ровно один кружок, на клетке нужной недели. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(120);
+    const card = w.document.getElementById("lifeCard");
+    eq(card.querySelectorAll(".life-mark").length, 1, "кружок вехи не один");
+    eq(card.querySelector(".life-mark").dataset.markWeek, "1341", "кружок не на своей неделе");
+
+    /* Нажатие на кружок показывает текст. */
+    w.eval(`(function(){ window.__toasts = []; const real = window.toast;
+      window.toast = function (m) { window.__toasts.push(String(m)); if (typeof real === "function") return real.apply(this, arguments); };
+    })()`);
+    w.eval(`document.querySelector(".life-mark").click()`);
+    await sleep(80);
+    ok(w.eval("__toasts.join(' | ')").includes("2021-03-01"), "нажатие не показало текст вехи");
+
+    /* Удаление через кнопку в списке. */
+    w.eval(`document.querySelector("[data-mark-del]").click()`);
+    await sleep(200);
+    eq(w.eval(`state.life.marks.items.length`), 0, "веха не удалилась");
+    eq(w.document.getElementById("lifeCard").querySelectorAll(".life-mark").length, 0, "кружок остался после удаления");
+  });
+
+  /* ═══════════ §6. СЛИЯНИЕ ═══════════ */
 
   test("стена: mergeLife — побеждает более позднее at, localWon ведёт к досылке", async () => {
     const { w } = await boot();
@@ -181,9 +317,91 @@ export function register({ test, eq, ok, boot, sleep }) {
     /* Мусор вместо даты не считается датой. */
     r = run({ birth: "не дата", at: 100 }, { birth: "1994-01-02", at: 50 });
     eq(r.merged.birth, "1994-01-02", "мусор перебил настоящую дату");
+
+    /* ── три части живут независимо: у каждой своё at ── */
+    const epochA = { id: "e1", name: "моя", start: "2020-01-01", color: "c3" };
+    const epochB = { id: "e2", name: "серверная", start: "2021-01-01", color: "c6" };
+    const markA = { id: "m1", date: "2021-03-01", text: "мой оффер" };
+    const markB = { id: "m2", date: "2022-03-01", text: "серверный оффер" };
+
+    /* Дата рождения наша свежее, эпохи серверные свежее, вехи наши свежее:
+       каждое поле должно решиться само по себе. */
+    r = run(
+      { birth: "1995-06-15", at: 900, epochs: { items: [epochA], at: 100 }, marks: { items: [markA], at: 800 } },
+      { birth: "1994-01-02", at: 500, epochs: { items: [epochB], at: 200 }, marks: { items: [markB], at: 300 } }
+    );
+    eq(r.merged.birth, "1995-06-15", "дата рождения не по своему at");
+    eq(r.merged.epochs.items.map((e) => e.name), ["серверная"], "эпохи не по своему at");
+    eq(r.merged.marks.items.map((m) => m.text), ["мой оффер"], "вехи не по своему at");
+    eq(r.localWon, true, "победа хотя бы в одном поле не отмечена");
+
+    /* Побеждает сервер во всех трёх — досылать нечего. */
+    r = run(
+      { birth: "1995-06-15", at: 10, epochs: { items: [epochA], at: 20 }, marks: { items: [markA], at: 30 } },
+      { birth: "1994-01-02", at: 40, epochs: { items: [epochB], at: 50 }, marks: { items: [markB], at: 60 } }
+    );
+    eq(r.merged.birth, "1994-01-02", "дата не серверная");
+    eq(r.merged.epochs.items.map((e) => e.name), ["серверная"], "эпохи не серверные");
+    eq(r.merged.marks.items.map((m) => m.text), ["серверный оффер"], "вехи не серверные");
+    eq(r.localWon, false, "при полной победе сервера отметили localWon");
+
+    /* Наше время позже только в эпохах — остальное берётся с сервера. */
+    r = run(
+      { birth: "1995-06-15", at: 10, epochs: { items: [epochA], at: 999 }, marks: { items: [], at: 0 } },
+      { birth: "1994-01-02", at: 40, epochs: { items: [epochB], at: 50 }, marks: { items: [markB], at: 60 } }
+    );
+    eq(r.merged.birth, "1994-01-02", "дата не серверная");
+    eq(r.merged.epochs.items.map((e) => e.name), ["моя"], "эпохи не наши");
+    eq(r.merged.marks.items.map((m) => m.text), ["серверный оффер"], "вехи не серверные");
+    eq(r.localWon, true, "победа в эпохах не отмечена");
+
+    /* Равное at: наша версия, но серверные записи, которых у нас нет,
+       не выбрасываем. */
+    r = run(
+      { birth: "1995-06-15", at: 100, epochs: { items: [epochA], at: 200 }, marks: { items: [], at: 0 } },
+      { birth: "1994-01-02", at: 100, epochs: { items: [epochB], at: 200 }, marks: { items: [], at: 0 } }
+    );
+    eq(r.merged.birth, "1995-06-15", "при равном at не наша дата");
+    eq(r.merged.epochs.items.map((e) => e.name).sort(), ["моя", "серверная"], "записи сервера потерялись при равном at");
   });
 
-  /* ═══════════ §5. СИНХРОНИЗАЦИЯ ═══════════ */
+  /* ═══════════ §7. СТАРЫЕ ДАННЫЕ ═══════════ */
+
+  test("стена: старые данные без epochs и marks остаются рабочими", async () => {
+    const { w } = await boot();
+    /* Так выглядела life в прошлой версии: только дата и время. */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1796480753487 }; lifeState()`);
+
+    eq(w.eval(`JSON.stringify(lifeEpochs())`), "[]", "эпохи не пустые");
+    eq(w.eval(`JSON.stringify(lifeMarks())`), "[]", "вехи не пустые");
+    eq(w.eval(`state.life.birth`), "1995-06-15", "дата рождения потерялась");
+    eq(w.eval(`state.life.at`), 1796480753487, "время рождения потерялось");
+    eq(w.eval(`state.life.epochs.items.length`), 0, "у эпох нет пустого списка");
+    eq(w.eval(`state.life.marks.items.length`), 0, "у вех нет пустого списка");
+
+    /* Карточка рисуется, сетка на месте, форм не пугается. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(120);
+    const card = w.document.getElementById("lifeCard");
+    eq(card.querySelectorAll(".life-row").length, 90, "сетка без эпох не рисуется");
+    ok(!card.querySelector(".life-legend"), "легенда эпох без эпох");
+    ok(card.querySelector("[data-epoch-add]") && card.querySelector("[data-mark-add]"), "нет форм эпох и вех");
+
+    /* Слияние со старыми данными с обеих сторон не падает и не теряет дату. */
+    const r = JSON.parse(w.eval(`JSON.stringify(mergeLife({ birth: "1995-06-15", at: 100 }, { birth: "1995-06-15", at: 50 }))`));
+    eq(r.merged.birth, "1995-06-15", "слияние старых данных потеряло дату");
+    eq(r.merged.epochs.items, [], "у эпох не пустой список");
+    eq(r.merged.marks.items, [], "у вех не пустой список");
+
+    /* Мусор в полях не ломает карточку. */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, epochs: { items: "не массив", at: "строка" }, marks: null }; lifeState()`);
+    eq(w.eval(`state.life.epochs.items.length`), 0, "мусор в эпохах не вычищен");
+    eq(w.eval(`state.life.marks.items.length`), 0, "мусор в вехах не вычищен");
+  });
+
+  /* ═══════════ §8. СИНХРОНИЗАЦИЯ ═══════════ */
 
   test("стена: дата рождения уходит в settings.life и приходит обратно", async () => {
     const { server, w } = await boot({ latency: 20 });
@@ -222,7 +440,7 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(lastRow.life.birth, "1995-06-15", "дослали не свою дату");
   });
 
-  /* ═══════════ §6. БАЗА БЕЗ КОЛОНКИ ═══════════ */
+  /* ═══════════ §9. БАЗА БЕЗ КОЛОНКИ ═══════════ */
 
   test("стена: база без колонки life — настройки уходят, остальное не ломается", async () => {
     const { server, w } = await boot({ latency: 20 });

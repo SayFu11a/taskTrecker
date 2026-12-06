@@ -33,8 +33,13 @@ function lifeNow() {
   return typeof srvNowMs === "function" ? srvNowMs() : Date.now();
 }
 
-/* Дата рождения хранится как { birth: "YYYY-MM-DD", at: <ms> }.
-   Пустой объект — не введена. Старые данные без поля тоже пустые. */
+/* Жизнь хранится тремя независимыми частями:
+     birth — "YYYY-MM-DD", at — время правки даты рождения;
+     epochs — { items: [{ id, name, start, color }], at };
+     marks  — { items: [{ id, date, text }], at }.
+   У каждой части своё at: правка эпох не должна перебивать более свежую
+   дату рождения с другого устройства. Старые данные без epochs и marks
+   остаются рабочими — здесь они дополняются пустыми списками. */
 function lifeState() {
   if (!state.life || typeof state.life !== "object") state.life = {};
   const l = state.life;
@@ -42,7 +47,146 @@ function lifeState() {
     if (l.birth !== undefined) delete l.birth;
   }
   if (!Number.isFinite(Number(l.at))) l.at = 0;
+  partState(l, "epochs");
+  partState(l, "marks");
   return l;
+}
+
+/* Часть жизни со списком: { items: [], at: 0 }. Чинит мусор в данных. */
+function partState(l, name) {
+  const cur = l[name];
+  if (!cur || typeof cur !== "object" || Array.isArray(cur)) {
+    l[name] = { items: [], at: 0 };
+    return l[name];
+  }
+  if (!Array.isArray(cur.items)) cur.items = [];
+  if (!Number.isFinite(Number(cur.at))) cur.at = 0;
+  cur.items = cur.items.filter((it) => it && typeof it === "object");
+  return cur;
+}
+
+/* Список эпох и вех — только валидные записи, без мусора. */
+function lifeEpochs() {
+  return lifeState().epochs.items.filter((e) => isIsoDate(e.start) && String(e.name || "").trim());
+}
+
+function lifeMarks() {
+  return lifeState().marks.items.filter((m) => isIsoDate(m.date) && String(m.text || "").trim());
+}
+
+/* Общая запись: меняем одну часть, отмечаем время, сохраняем, шлём.
+   Как writeRewards: сохранение и сброс снимка отправки не забываются. */
+function writeLifePart(name, mutate) {
+  const l = lifeState();
+  const part = partState(l, name);
+  mutate(part);
+  part.at = lifeNow();
+  saveLocalOnly();
+  if (typeof settingsPushedSnapshot !== "undefined") settingsPushedSnapshot = null;
+  if (typeof syncSoon === "function") syncSoon();
+  return part;
+}
+
+/* Своя метка времени для новой записи: нужна стабильная, а не Date.now(),
+   иначе две правки в одну миллисекунду не различить. */
+let lifeSeq = 0;
+function lifeId(prefix) {
+  lifeSeq++;
+  return `${prefix}-${lifeNow().toString(36)}-${lifeSeq.toString(36)}`;
+}
+
+/* ─────────── эпохи ─────────── */
+
+/* Палитра из восьми цветов. Порядок — от спокойных к ярким; цвет хранится
+   в записи эпохи (color: "c3"), поэтому тема может его перекрашивать. */
+const LIFE_PALETTE = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
+const LIFE_COLOR_NAMES = {
+  c1: "лазурь", c2: "бирюза", c3: "зелёный", c4: "олива",
+  c5: "янтарь", c6: "коралл", c7: "роза", c8: "лиловый",
+};
+
+function addEpoch(name, start, color) {
+  const cleanName = String(name || "").trim().slice(0, 60);
+  if (!cleanName) return null;
+  if (!isIsoDate(start)) return null;
+  const c = LIFE_PALETTE.includes(color) ? color : LIFE_PALETTE[0];
+  return writeLifePart("epochs", (part) => {
+    part.items.push({ id: lifeId("e"), name: cleanName, start, color: c });
+  });
+}
+
+function removeEpoch(id) {
+  return writeLifePart("epochs", (part) => {
+    part.items = part.items.filter((e) => e.id !== id);
+  });
+}
+
+/* Эпохи по порядку начала: следующая эпоха «закрывает» предыдущую. */
+function sortedEpochs() {
+  return lifeEpochs().slice().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+}
+
+/* Какая эпоха действует в этот день. Эпоха покрывает дни от своего начала
+   до начала следующей по порядку (не включая). Если эпохи начинаются в один
+   день — побеждает та, что раньше в списке после сортировки (устойчиво).
+   Возвращает { epoch, index } или null. */
+function epochAt(dateKey, epochs) {
+  const list = epochs || sortedEpochs();
+  if (!isIsoDate(dateKey)) return null;
+  let found = null;
+  list.forEach((e, i) => {
+    if (e.start <= dateKey) found = { epoch: e, index: i };
+  });
+  return found;
+}
+
+/* Цвет дня по эпохам: прожитые — полным цветом, будущие — бледным.
+   Эпоха, начавшаяся в будущем, не красит ничего (иначе весь «хвост»
+   календаря был бы закрашен ещё не наступившим цветом). */
+function epochCell(dateKey, today, epochs) {
+  const hit = epochAt(dateKey, epochs);
+  if (!hit) return null;
+  return { color: hit.epoch.color, future: dateKey > today };
+}
+
+/* ─────────── вехи ─────────── */
+
+function addMark(date, text) {
+  const clean = String(text || "").trim().slice(0, 60);
+  if (!clean) return null;
+  if (!isIsoDate(date)) return null;
+  return writeLifePart("marks", (part) => {
+    /* Две вехи на одну дату — нормально, но точный дубль не плодим:
+       чаще это двойной клик, чем осмысленный повтор. */
+    if (part.items.some((m) => m.date === date && m.text === clean)) return;
+    part.items.push({ id: lifeId("m"), date, text: clean });
+  });
+}
+
+function removeMark(id) {
+  return writeLifePart("marks", (part) => {
+    part.items = part.items.filter((m) => m.id !== id);
+  });
+}
+
+/* Вехи по дате: без этого порядок в списке зависит от порядка добавления. */
+function sortedMarks() {
+  return lifeMarks().slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/* Номер недели жизни для даты: сколько недель прошло от рождения.
+   null — если дата раньше рождения или даты рождения нет. */
+function markWeekIndex(dateKey, birth) {
+  /* birth проверяем явно: isIsoDate(undefined) вернёт false, но вызов
+     с датой рождения без аргумента не должен давать «нулевую неделю». */
+  if (!isIsoDate(dateKey) || !isIsoDate(birth)) return null;
+  if (!String(birth || "").trim()) return null;
+  const b = isoToUtc(birth);
+  const d = isoToUtc(dateKey);
+  if (b === null || d === null || d < b) return null;
+  const week = Math.floor((d - b) / (7 * 86_400_000));
+  if (week >= LIFE_YEARS * LIFE_WEEKS_PER_YEAR) return null;
+  return week;
 }
 
 /* Единственное место, где пишется дата рождения: как writeRewards и
@@ -189,20 +333,55 @@ function isoToUtc(key) {
 }
 
 /* Сетка жизни: массив лет, в каждом 52 клетки. Прожито — закрашено,
-   текущая неделя — подсвечена. */
+   текущая неделя — подсвечена.
+   У каждой клетки есть дата начала недели (born + n × 7 дней) — по ней
+   красятся эпохи и ставятся вехи; без неё пришлось бы считать обратно
+   от «сегодня» и путаться на краях. */
 function lifeGrid(birth, today) {
   const lived = lifeWeeksLived(birth, today);
   const total = LIFE_YEARS * LIFE_WEEKS_PER_YEAR;
+  const born = isoToUtc(birth);
+  const epochs = sortedEpochs();
   const years = [];
   for (let y = 0; y < LIFE_YEARS; y++) {
     const cells = [];
     for (let w = 0; w < LIFE_WEEKS_PER_YEAR; w++) {
       const n = y * LIFE_WEEKS_PER_YEAR + w;
-      cells.push({ n, lived: n < lived, current: n === lived && lived < total });
+      const key = born === null ? null : isoFromUtc(born + n * 7 * 86_400_000);
+      /* Цвет эпохи считаем здесь же: клетка сама знает, в какой цвет её
+         красить и полным или бледным. Иначе пришлось бы ещё раз проходить
+         по эпохам в шаблоне и держать две копии правил. */
+      const ep = key ? epochCell(key, today, epochs) : null;
+      cells.push({
+        n,
+        key,
+        lived: n < lived,
+        current: n === lived && lived < total,
+        epoch: ep ? ep.color : null,
+        future: ep ? ep.future : false,
+      });
     }
     years.push(cells);
   }
   return { lived, total, years };
+}
+
+/* Обратно из миллисекунд UTC в ключ «YYYY-MM-DD». */
+function isoFromUtc(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
+}
+
+/* Вехи по номеру недели: { "128": [mark, ...] }. */
+function marksByWeek(birth) {
+  const byWeek = {};
+  lifeMarks().forEach((m) => {
+    const week = markWeekIndex(m.date, birth);
+    if (week === null) return;
+    (byWeek[week] = byWeek[week] || []).push(m);
+  });
+  return byWeek;
 }
 
 /* ─────────── интерфейс ─────────── */
@@ -316,6 +495,7 @@ function lifeCardRoot() {
   const grid = panel.querySelector(".profile-grid");
   if (grid) grid.appendChild(root);
   else panel.appendChild(root);
+  bindLifeCard(root);
   return root;
 }
 
@@ -337,25 +517,115 @@ function lifeCardHTML(today) {
       ${form}`;
   }
 
-  /* 90 строк, в каждой 52 клетки. Прожито — закрашено, текущая — подсвечена. */
+  /* Оси: слева возраст каждые 5 лет, сверху номера недель года. */
+  const epochs = sortedEpochs();
+  const weeks = marksByWeek(l.birth);
+
+  /* Возраст слева: подпись ставится на первой строке каждого пятого года,
+     остальные строки получают пустую клетку той же высоты — сетка не
+     съезжает, а подписи «прилипают» к левому краю при прокрутке. */
   const rows = grid.years
     .map((cells, y) => {
       const body = cells
         .map((c) => {
-          const cls = c.current ? "life-cell life-now" : c.lived ? "life-cell life-lived" : "life-cell";
-          /* Возраст строки виден по номеру года: без подписей «осталось». */
-          return `<i class="${cls}"></i>`;
+          /* Цвет эпохи важнее «прожито/не прожито»: он и есть содержание.
+             Он уже посчитан в lifeGrid по началу недели — второй копии
+             правил здесь нет. Прожитые недели — полным цветом, будущие бледным. */
+          const cls = ["life-cell"];
+          if (c.current) cls.push("life-now");
+          else if (c.lived) cls.push("life-lived");
+          if (c.epoch) cls.push(`life-ep-${c.epoch}`, c.future ? "life-ep-future" : "life-ep-past");
+          const hits = weeks[c.n];
+          const mark = hits && hits.length
+            ? `<span class="life-mark" data-mark-week="${c.n}" title="${escapeHtml(hits.map((m) => m.text).join(" · "))}"></span>`
+            : "";
+          const title = `${y} лет, ${c.n % 52 + 1}-я неделя${hits && hits.length ? ": " + hits.map((m) => m.text).join(" · ") : ""}`;
+          return `<i class="${cls.join(" ")}" title="${escapeHtml(title)}">${mark}</i>`;
         })
         .join("");
-      return `<div class="life-row" title="${y + 1}-й год жизни">${body}</div>`;
+      return `<div class="life-row"><div class="life-week-cells">${body}</div></div>`;
     })
     .join("");
+
+  /* Номера недель года сверху: 1, 5, 10 … 50. */
+  const weekNums = Array.from({ length: LIFE_WEEKS_PER_YEAR }, (_, i) => {
+    const n = i + 1;
+    const label = n === 1 || n % 5 === 0 ? String(n) : "";
+    return `<span class="life-wnum">${label}</span>`;
+  }).join("");
+
+  /* Легенда эпох под сеткой — только если они есть. */
+  const legend = epochs.length
+    ? `<div class="life-legend">${epochs
+        .map((e) => `<span class="life-legend-item"><i class="life-chip life-ep-${e.color} life-ep-past"></i>${escapeHtml(e.name)}</span>`)
+        .join("")}</div>`
+    : "";
 
   return `
     <div class="profile-label">Недели жизни</div>
     <p class="muted small">Каждая клетка — неделя. Прожито недель: <b>${grid.lived}</b> из ${grid.total}.</p>
     ${form}
-    <div class="life-grid">${rows}</div>`;
+    <div class="life-grid-wrap">
+      <div class="life-age-col">${grid.years.map((_, y) => `<b class="life-age">${y % 5 === 0 ? y : ""}</b>`).join("")}</div>
+      <div class="life-grid-scroll">
+        <div class="life-week-nums"><span class="life-wnum-pad"></span>${weekNums}</div>
+        <div class="life-grid">${rows}</div>
+      </div>
+    </div>
+    ${legend}
+    ${epochsForm(today)}
+    ${marksForm(today, l.birth)}`;
+}
+
+/* Форма эпохи: название, дата начала, цвет из палитры. */
+function epochsForm(today) {
+  const chips = LIFE_PALETTE.map(
+    (c) => `<label class="life-color-pick" title="${LIFE_COLOR_NAMES[c]}"><input type="radio" name="lifeColor" value="${c}"${c === LIFE_PALETTE[0] ? " checked" : ""} /><i class="life-chip life-ep-${c} life-ep-past"></i></label>`
+  ).join("");
+  const list = sortedEpochs()
+    .map(
+      (e) => `<li class="life-item"><i class="life-chip life-ep-${e.color} life-ep-past"></i>
+        <span class="life-item-name">${escapeHtml(e.name)}</span>
+        <span class="muted small">${e.start}</span>
+        <button class="link-btn" type="button" data-epoch-del="${escapeHtml(e.id)}" title="Удалить эпоху">✕</button></li>`
+    )
+    .join("");
+  return `
+    <div class="life-block">
+      <div class="profile-label">Эпохи</div>
+      <p class="muted small">Клетки недель от начала эпохи до начала следующей окрашиваются её цветом.</p>
+      <ul class="life-list" data-epoch-list>${list || `<li class="muted small">Пока нет ни одной эпохи.</li>`}</ul>
+      <div class="life-form life-form-epoch">
+        <input id="epochName" maxlength="60" placeholder="Название (учёба, первая работа…)" />
+        <input type="date" id="epochStart" value="${today}" max="${today}" />
+        <button class="primary-btn" type="button" data-epoch-add>Добавить эпоху</button>
+      </div>
+      <div class="life-colors" role="radiogroup" aria-label="Цвет эпохи">${chips}</div>
+    </div>`;
+}
+
+/* Форма вехи: дата и короткий текст до 60 символов. */
+function marksForm(today, birth) {
+  const list = sortedMarks()
+    .map(
+      (m) => `<li class="life-item"><span class="life-dot"></span>
+        <span class="life-item-name">${escapeHtml(m.text)}</span>
+        <span class="muted small">${m.date}</span>
+        <button class="link-btn" type="button" data-mark-del="${escapeHtml(m.id)}" title="Удалить веху">✕</button></li>`
+    )
+    .join("");
+  const noBirth = !isIsoDate(birth);
+  return `
+    <div class="life-block">
+      <div class="profile-label">Вехи</div>
+      <p class="muted small">Дата и короткий текст. На сетке веха отмечается кружком на своей неделе — нажми, чтобы прочитать.${noBirth ? " Сначала введи дату рождения." : ""}</p>
+      <ul class="life-list" data-mark-list>${list || `<li class="muted small">Пока нет ни одной вехи.</li>`}</ul>
+      <div class="life-form life-form-mark">
+        <input type="date" id="markDate" value="${today}" max="${today}" />
+        <input id="markText" maxlength="60" placeholder="Что случилось (до 60 символов)" />
+        <button class="primary-btn" type="button" data-mark-add${noBirth ? " disabled" : ""}>Добавить веху</button>
+      </div>
+    </div>`;
 }
 
 /* ─────────── отрисовка ─────────── */
@@ -394,11 +664,82 @@ function renderLife(today) {
         if (typeof toast === "function") toast("Такой даты нет — проверь день и месяц");
         return;
       }
-      root.dataset.html = "";
-      renderLife();
+      redrawLife(root);
       if (typeof toast === "function") toast(rec.birth ? "Дата рождения сохранена" : "Дата рождения убрана");
     });
   }
+}
+
+/* Перерисовать карточку, заново повесив обработчики. */
+function redrawLife(root) {
+  root.dataset.html = "";
+  renderLife();
+}
+
+/* Обработчики эпох и вех — делегированием от карточки: список меняется,
+   и вешать заново на каждый элемент пришлось бы на каждой перерисовке.
+   Ставится один раз при создании карточки. */
+function bindLifeCard(root) {
+  if (root.__vpLife) return;
+  root.__vpLife = true;
+
+  root.addEventListener("click", (e) => {
+    const t = e.target;
+
+    /* Кружок вехи на сетке: показываем текст. */
+    const markDot = t.closest ? t.closest("[data-mark-week]") : null;
+    if (markDot) {
+      const week = Number(markDot.dataset.markWeek);
+      const birth = lifeState().birth;
+      const hits = marksByWeek(birth)[week] || [];
+      if (hits.length && typeof toast === "function") {
+        toast(hits.map((m) => `${m.date}: ${m.text}`).join(" · "));
+      }
+      return;
+    }
+
+    const epochDel = t.closest ? t.closest("[data-epoch-del]") : null;
+    if (epochDel) {
+      removeEpoch(epochDel.dataset.epochDel);
+      redrawLife(root);
+      return;
+    }
+
+    const epochAdd = t.closest ? t.closest("[data-epoch-add]") : null;
+    if (epochAdd) {
+      const name = root.querySelector("#epochName");
+      const start = root.querySelector("#epochStart");
+      const picked = root.querySelector('input[name="lifeColor"]:checked');
+      const rec = addEpoch(name ? name.value : "", start ? start.value : "", picked ? picked.value : "");
+      if (!rec) {
+        if (typeof toast === "function") toast("Эпохе нужны название и дата начала");
+        return;
+      }
+      redrawLife(root);
+      if (typeof toast === "function") toast("Эпоха добавлена");
+      return;
+    }
+
+    const markDel = t.closest ? t.closest("[data-mark-del]") : null;
+    if (markDel) {
+      removeMark(markDel.dataset.markDel);
+      redrawLife(root);
+      return;
+    }
+
+    const markAdd = t.closest ? t.closest("[data-mark-add]") : null;
+    if (markAdd) {
+      const date = root.querySelector("#markDate");
+      const text = root.querySelector("#markText");
+      const rec = addMark(date ? date.value : "", text ? text.value : "");
+      if (!rec) {
+        if (typeof toast === "function") toast("Вехе нужны дата и текст");
+        return;
+      }
+      redrawLife(root);
+      if (typeof toast === "function") toast("Веха добавлена");
+    }
+  });
 }
 
 /* Какая вкладка открыта прямо сейчас. */

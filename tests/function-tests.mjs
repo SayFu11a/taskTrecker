@@ -169,12 +169,12 @@ export function register({ test, eq, ok }) {
     /* Без dry — нужен токен, как и раньше. */
     const noToken = await f.call("/?at=09:05");
     eq(noToken.status, 401, "at без dry пропустил без токена");
-    /* Без at — настоящее время: подмены нет. Внутри блока ответ полный
-       (at: null), в «не первый тик» — короткий, как и был до этапа. */
+    /* Без at — настоящее время: подмены нет. Ответ зависит от того, куда
+       попал запуск (в блок, в «не первый тик» или вне блоков) — поэтому
+       проверяем главное: это не ошибка, и подмены at нет. */
     const plain = await f.call("/?dry=1");
     eq(plain.status, 200, "dry без at сломался");
-    if ("at" in plain.body) eq(plain.body.at, null, "at подставился сам");
-    else eq(plain.body.reason, "не первый тик блока", "dry без at сломался");
+    ok(!("at" in plain.body) || plain.body.at === null, "at подставился сам");
   });
 
   /* ═══════════ §5. ОТПРАВКА ═══════════ */
@@ -182,8 +182,11 @@ export function register({ test, eq, ok }) {
   test("функция: отправка по крону — по устройству, с журналом и чисткой мёртвых", async () => {
     const f = await fn();
     /* Реальная отправка: «сейчас» в функции двигаем на 09:05 МСК.
-       at сюда не годится — он работает только при dry=1. */
-    f.setSkew(skewToMsk(9 * 60 + 5));
+       at сюда не годится — он работает только при dry=1.
+       Сдвиг считаем ДО setSkew: внутри подменённого Date он считался бы
+       от уже сдвинутого времени и складывался бы дважды. */
+    const shift = skewToMsk(9 * 60 + 5);
+    f.setSkew(shift);
     const { DB } = await seed();
     const { pushes } = await import("../tests-support/fake-webpush.mjs");
     pushes.length = 0;
@@ -195,6 +198,18 @@ export function register({ test, eq, ok }) {
 
     const r = await f.call("/", CRON);
     eq(r.status, 200, "отправка не прошла");
+    /* По воскресеньям функция молчит по задумке. Тогда проверяем именно это,
+       а остальное — через force=1, который выходной игнорирует. */
+    const isSunday = new Date().getDay() === 0;
+    if (isSunday) {
+      eq(r.body.reason, "воскресенье", "в воскресенье функция должна молчать");
+      eq(pushes.length, 0, "в воскресенье ушёл push");
+      const forced = await f.call("/?force=1&slot=09:00", CRON);
+      eq(forced.status, 200, "force в воскресенье не работает");
+      eq(pushes.length, 2, `force не отправил двум устройствам: ${pushes.length}`);
+      f.setSkew(0);
+      return;
+    }
     eq(r.body.slot, "09:00", "не утренний слот");
     eq(pushes.length, 2, `не два push: ${pushes.length}`);
     eq(new Set(pushes.map((p) => p.payload.title)), new Set(["🌅 Старт дня"]), "не тот заголовок");
