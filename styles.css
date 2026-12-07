@@ -2619,186 +2619,55 @@ input::placeholder { color: #626880; }
 .life-form-years input { width: 84px; max-width: 84px; }
 .life-years-label { font-size: 13px; color: var(--muted, #8b93a7); }
 
-/* График: SVG лежит поверх своей зоны, но не перехватывает клики по
-   клеткам — они нужны для нажатия на веху и сворачивания. */
-/* Слой сетки: SVG лежит поверх той же зоны, что и клетки, и ездит вместе
-   с ними при прокрутке. width: max-content — чтобы слой был ровно по
-   содержимому, а не по ширине скроллера. */
-.life-grid-layer { position: relative; width: max-content; min-width: 100%; }
-.life-graph { position: relative; }
-.life-graph .life-svg { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; z-index: 1; }
-.life-graph .life-week-nums, .life-graph .life-grid { position: relative; z-index: 2; }
-.life-graph .life-cell { position: relative; }
-.life-callout-text { font-size: 10.5px; fill: var(--text, #e6e8ee); }
-.life-band-name { font-size: 11px; fill: var(--mk, #9aa3b8); }
+/* ── сцена графика ──
 
-/* ── наведение: выноска и подсветка эпохи ──
-
-   Подпись вехи видна всегда, а линия и кольцо появляются только когда на
-   подпись (или её кружок на сетке) навели мышь или палец. Иначе десяток
-   вех превращает сетку в клубок диагоналей. */
-.life-callout-hit { fill: transparent; pointer-events: all; cursor: help; }
-.life-mark-hit { fill: transparent; pointer-events: all; cursor: help; }
-.life-callout-line,
-.life-callout-ring,
-.life-callout-dot { opacity: 0; transition: opacity 0.12s ease-out; pointer-events: none; }
-.life-callout-line { stroke-width: 1.2; }
-.life-callout-ring { stroke-width: 1.6; }
-
-.life-callout.life-hover .life-callout-line,
-.life-callout.life-hover .life-callout-ring,
-.life-callout.life-hover .life-callout-dot,
-.life-callout:hover .life-callout-line,
-.life-callout:hover .life-callout-ring,
-.life-callout:hover .life-callout-dot { opacity: 1; }
-.life-callout.life-hover .life-callout-text,
-.life-callout:hover .life-callout-text { fill: #fff; font-weight: 600; }
-.life-callout.life-hover .life-callout-hit,
-.life-callout:hover .life-callout-hit { fill: rgba(255, 255, 255, 0.06); }
-
-/* Клетки эпохи под наведением. Подсветка — один атрибут на графике:
-   .life-graph[data-lit="id"] красит все недели этой эпохи разом. Так
-   наведение не трогает тысячи узлов и не тормозит. Яркость и насыщенность
-   через filter: цвет эпохи остаётся узнаваемым, меняется только его сила. */
-/* Все недели приглушаются, недели выбранной эпохи — наоборот, горят.
-   Цвет эпохи задаёт атрибут data-lit ("c1"…"c8"), то есть ровно тот же
-   класс life-ep-cN, которым уже покрашены клетки. */
-.life-graph[data-lit] .life-cell { filter: brightness(0.75) saturate(0.7); }
-.life-graph[data-lit="c1"] .life-cell.life-ep-c1,
-.life-graph[data-lit="c2"] .life-cell.life-ep-c2,
-.life-graph[data-lit="c3"] .life-cell.life-ep-c3,
-.life-graph[data-lit="c4"] .life-cell.life-ep-c4,
-.life-graph[data-lit="c5"] .life-cell.life-ep-c5,
-.life-graph[data-lit="c6"] .life-cell.life-ep-c6,
-.life-graph[data-lit="c7"] .life-cell.life-ep-c7,
-.life-graph[data-lit="c8"] .life-cell.life-ep-c8 {
-  filter: brightness(1.55) saturate(1.3);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
-}
-
-/* Наведение на веху: остальной график приглушается, а группа вехи,
-   её линия и кольцо — наоборот, видны. Это и есть «указывающая линия»,
-   которая появляется только тогда, когда нужна. */
-.life-graph[data-lit-mark] .life-cell { filter: brightness(0.7) saturate(0.6); }
-.life-graph[data-lit-mark] .life-callout { opacity: 0.35; }
-.life-graph[data-lit-mark] .life-callout.life-hover { opacity: 1; }
-.life-callout.life-hover .life-callout-text { fill: #fff; font-weight: 600; }
-.life-mark.life-hover { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85); transform: scale(1.35); }
-.life-band { cursor: help; }
-.life-band-name { pointer-events: all; }
-.life-band.life-band-hover .life-band-name { fill: #fff; font-weight: 700; }
-.life-band.life-band-hover line { stroke-width: 2.4; }
-/* В узком режиме (телефон) наведения нет: там список под сеткой, поэтому
-   мишени и выноски отключаем, чтобы они не ловили касания зря. */
-.life-graph-narrow .life-mark-hit,
-.life-graph-narrow .life-svg { display: none; }
-
+   ОДИН контейнер заданной ширины (её считает lifeMetrics). Внутри всё
+   позиционируется абсолютно по одним и тем же координатам: SVG, колонка
+   возраста, сетка с номерами недель. Раньше SVG считался от левого края
+   обёртки, а сетка — от своего отступа, и слои разъезжались: подписи эпох
+   убегали, события лезли на клетки, линии прятались под клетками. */
 .life-plot { margin-top: 6px; }
 
-/* Телефонный список вех под сеткой. */
-.life-mark-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.life-mark-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
-.life-mark-num {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
-  font-size: 10px; font-weight: 700; color: #0b0d12; background: var(--mk, #e0b33c);
-}
+.life-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }
 
-/* Веха на сетке: цвет кольца — по вехе, как у линии выноски. */
-.life-mark { background: var(--mk, #fff); }
-.life-mark-num { background: var(--mk, #e0b33c); color: #0b0d12; font-style: normal; }
+.life-scene { position: relative; }
 
-.life-dot { background: var(--mk, #fff); }
-
-/* ── полный экран ── */
-.life-overlay { position: fixed; inset: 0; z-index: 90; display: flex; }
-.life-overlay-backdrop { position: absolute; inset: 0; background: rgba(4, 6, 11, 0.82); backdrop-filter: blur(2px); }
-.life-overlay-panel {
-  position: relative; margin: auto;
-  display: flex; flex-direction: column;
-  width: calc(100vw - 24px); height: calc(100vh - 24px);
-  background: var(--bg, #0b0d12);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 16px;
-  padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
-  padding-left: calc(16px + env(safe-area-inset-left, 0px));
-  padding-right: calc(16px + env(safe-area-inset-right, 0px));
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
-}
-.life-overlay-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.life-overlay-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.life-overlay-tools { display: flex; align-items: center; gap: 8px; }
-.life-overlay-tools .acc-btn { width: 34px; height: 34px; padding: 0; }
-.life-overlay-tools .acc-btn:disabled { opacity: 0.4; cursor: default; }
-.life-overlay-close { font-size: 18px; line-height: 1; padding: 6px 8px; }
-.life-overlay-hint { display: none; margin: 6px 0 0; }
-.life-overlay-body { flex: 1 1 auto; overflow: auto; margin-top: 10px; -webkit-overflow-scrolling: touch; }
-.life-graph-full .life-grid-scroll { overflow: visible; }
-.life-graph-full .life-grid-wrap { display: flex; }
-.life-graph-full .life-age-col { position: sticky; }
-
-@media (orientation: portrait) and (max-width: 820px) {
-  .life-overlay-hint { display: block; }
-}
-
-/* Узкая карточка: одна колонка профиля, выносок нет. */
-@media (max-width: 900px) {
-  .life-card { grid-column: auto; }
-}
-
-.life-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
-.life-form input { max-width: 180px; }
-
-/* Сетка с подписями осей: возраст слева «прилипает» при прокрутке,
-   номера недель года — сверху, они едут вместе с клетками. */
-.life-grid-wrap { display: flex; gap: 6px; align-items: flex-start; }
-
-.life-age-col {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 0 0 26px;
-  position: sticky;
+/* SVG поверх сетки: иначе линии, кольца и затемнение эпохи оказываются под
+   клетками. Мышь он не ловит — наведение идёт через свои цели. */
+.life-svg {
+  position: absolute;
   left: 0;
-  background: inherit;
-  z-index: 2;
+  top: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
 }
 
-/* Подпись возраста: высота и отступ приходят из разметки (там известен
-   размер клетки), здесь — только выравнивание. Отступ под строку номеров
-   недель задаётся padding-top у всей колонки: раньше его не было, и
-   подписи стояли выше своих строк. */
+/* Колонка возраста: правый край вплотную к первой клетке. Своих отступов
+   у сетки нет — она сдвинута левым краем своего контейнера, а не padding. */
+.life-age-col { position: absolute; display: flex; flex-direction: column; z-index: 2; }
+
 .life-age {
   display: block;
   font-weight: 600;
   color: var(--muted, #8b93a7);
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.life-grid-scroll { overflow-x: auto; padding-bottom: 4px; }
-
-.life-week-nums { display: flex; }
-
-.life-wnum-pad { flex: 0 0 0; }
-
-.life-wnum {
-  flex: 0 0 auto;
-  line-height: 12px;
-  height: 12px;
-  color: var(--muted, #8b93a7);
-  overflow: visible;
   white-space: nowrap;
 }
 
-.life-grid { display: flex; flex-direction: column; gap: 2px; }
+.life-grid-body { position: absolute; top: 0; z-index: 1; }
 
-.life-row { display: flex; gap: 2px; align-items: center; }
+.life-week-nums { display: flex; align-items: flex-start; }
+.life-wnum { flex: 0 0 auto; line-height: 1; color: var(--muted, #8b93a7); overflow: visible; white-space: nowrap; }
 
-.life-week-cells { display: flex; gap: 2px; }
+.life-grid { display: flex; flex-direction: column; }
+.life-row { display: flex; align-items: center; }
+.life-week-cells { display: flex; }
 
 .life-cell {
   flex: 0 0 auto;
+  position: relative;
   border-radius: 1px;
   background: rgba(255, 255, 255, 0.09);
 }
@@ -2820,20 +2689,102 @@ input::placeholder { color: #626880; }
 .life-ep-future { opacity: 0.25; }
 .life-ep-past { opacity: 1; }
 
-/* Веха на сетке: кружок поверх клетки недели. */
-.life-cell { position: relative; }
+/* ── подсветка эпохи: один слой в SVG, а не перекраска тысяч клеток ──
 
+   На каждую эпоху заранее построен путь-лесенка. Затемнение вокруг —
+   внешний прямоугольник минус контур (fill-rule: evenodd), контур обведён
+   цветом эпохи. Слой скрыт и включается одним классом. Анимируется только
+   opacity: никаких filter, backdrop-filter и box-shadow на клетках. */
+.life-band-layer { opacity: 0; transition: opacity 0.15s ease-out; }
+.life-band-layer.life-band-layer-on { opacity: 1; }
+.life-band-shade { fill: rgba(4, 6, 11, 0.66); }
+.life-band-outline { fill: none; stroke: var(--mk, #9aa3b8); stroke-width: 1.2; }
+
+/* Подпись эпохи справа: название по вертикали и короткая черта к сетке.
+   Область наведения — прямоугольник, он шире текста. */
+.life-band { cursor: help; }
+.life-band-line { stroke-width: 1.5; }
+.life-band-hit { fill: transparent; pointer-events: all; }
+.life-band-name { font-size: 11px; fill: var(--mk, #9aa3b8); pointer-events: none; }
+.life-band.life-band-hover .life-band-name { fill: #fff; font-weight: 700; }
+.life-band.life-band-hover .life-band-line { stroke-width: 2.6; }
+
+/* ── подписи вех слева ──
+
+   Подпись видна всегда; линия к неделе и кольцо вокруг клетки появляются
+   только у наведённой вехи (или при касании). Механизм один — .life-hover. */
+.life-callout-hit { fill: transparent; pointer-events: all; cursor: help; }
+.life-callout-text { font-size: 10.5px; fill: var(--text, #e6e8ee); pointer-events: none; }
+.life-callout-leader { opacity: 0; transition: opacity 0.12s ease-out; }
+.life-callout-line { stroke: var(--mk, #fff); stroke-width: 1.4; }
+/* Тёмная подложка шире линии: на яркой сетке цветная линия иначе теряется. */
+.life-callout-back { stroke: rgba(4, 6, 11, 0.7); stroke-width: 4; stroke-linecap: round; }
+.life-callout-ring { fill: none; stroke: var(--mk, #fff); stroke-width: 1.8; }
+.life-callout-dot { fill: var(--mk, #fff); }
+
+.life-callout.life-hover .life-callout-leader { opacity: 1; }
+.life-callout.life-hover .life-callout-text { fill: #fff; font-weight: 600; }
+.life-callout.life-hover .life-callout-hit { fill: rgba(255, 255, 255, 0.07); }
+/* Остальные подписи чуть тускнеют, когда одна активна. */
+.life-graph[data-lit-mark] .life-callout:not(.life-hover) .life-callout-text { opacity: 0.45; }
+
+/* Бейдж вехи на клетке: область попадания расширена псевдоэлементом,
+   иначе в клетку 6–16 px мышью не попасть. */
 .life-mark {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 4px;
-  height: 4px;
-  margin: -2px 0 0 -2px;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  background: var(--mk, #fff);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
   cursor: pointer;
+  transition: box-shadow 0.12s ease-out;
+}
+
+.life-mark::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+
+.life-mark.life-hover { box-shadow: 0 0 0 2px #fff; }
+
+/* Телефонный список вех под сеткой. */
+.life-mark-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.life-mark-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+
+.life-mark-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  font-style: normal;
+  color: #0b0d12;
+  background: var(--mk, #e0b33c);
+}
+
+.life-cell .life-mark-num {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: auto;
+  height: auto;
+  min-width: 9px;
+  min-height: 9px;
+  flex: none;
+  margin: -5px 0 0 -5px;
+  padding: 0 2px;
+  font-size: 7px;
+  line-height: 9px;
 }
 
 /* Легенда, списки и формы эпох и вех */
@@ -2862,9 +2813,12 @@ input::placeholder { color: #626880; }
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--mk, #fff);
   flex: 0 0 6px;
 }
+
+.life-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
+.life-form input { max-width: 180px; }
 
 .life-form-epoch input#epochName,
 .life-form-mark input#markText { flex: 1 1 160px; min-width: 0; }
@@ -2875,6 +2829,47 @@ input::placeholder { color: #626880; }
 .life-color-pick input { position: absolute; opacity: 0; pointer-events: none; }
 .life-color-pick .life-chip { width: 18px; height: 18px; border-radius: 4px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); }
 .life-color-pick input:checked + .life-chip { box-shadow: 0 0 0 2px #fff; }
+
+/* ── полный экран ── */
+.life-overlay { position: fixed; inset: 0; z-index: 90; display: flex; }
+.life-overlay-backdrop { position: absolute; inset: 0; background: rgba(4, 6, 11, 0.82); }
+
+.life-overlay-panel {
+  position: relative;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  width: calc(100vw - 24px);
+  height: calc(100vh - 24px);
+  background: var(--bg, #0b0d12);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(16px + env(safe-area-inset-left, 0px));
+  padding-right: calc(16px + env(safe-area-inset-right, 0px));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+.life-overlay-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.life-overlay-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.life-overlay-tools { display: flex; align-items: center; gap: 8px; }
+.life-overlay-tools .acc-btn { width: 34px; height: 34px; padding: 0; }
+.life-overlay-tools .acc-btn:disabled { opacity: 0.4; cursor: default; }
+.life-overlay-close { font-size: 18px; line-height: 1; padding: 6px 8px; }
+.life-overlay-hint { display: none; margin: 6px 0 0; }
+.life-overlay-body { flex: 1 1 auto; overflow: auto; margin-top: 10px; -webkit-overflow-scrolling: touch; }
+
+/* В полном экране прокрутка не нужна: сцена влезает целиком. */
+.life-graph-full .life-scroll { overflow: visible; }
+
+@media (orientation: portrait) and (max-width: 820px) {
+  .life-overlay-hint { display: block; }
+}
+
+/* Узкая карточка: одна колонка профиля, выносок нет. */
+@media (max-width: 900px) {
+  .life-card { grid-column: auto; }
+}
 
 @media (max-width: 620px) {
   .wall-summary { font-size: 12px; gap: 4px 12px; }

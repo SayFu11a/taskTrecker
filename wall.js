@@ -493,6 +493,95 @@ function segHitsRect(line, p) {
   return false;
 }
 
+/* ─────────── метрики графика: единственный источник координат ───────────
+
+   Раньше числа (ширина выносок, возраст, отступы) были размазаны по
+   отрисовке и по подсчёту клетки. Стоило одной копии разойтись — и SVG,
+   посчитанный от одного края, оказывался сдвинут относительно сетки,
+   разложенной от другого. Здесь все координаты считаются ОДИН раз и
+   используются и разметкой, и подгонкой размера клетки, и тестами.
+
+   Сцена (общий контейнер) шириной width: [выноски][возраст][сетка][эпохи]
+   Возраст — самый правый элемент левой зоны, его правый край вплотную к
+   первой клетке. Номера недель сверху — в той же колонке координат, что и
+   сетка. */
+const LIFE_AGE_W = 24; /* колонка возраста */
+const LIFE_NUM_H = 12; /* строка номеров недель */
+/* Ширина подписи вехи. В полном режиме подпись шире, но если из-за неё
+   клетка перестаёт влезать в окно — берётся обычная, а не наоборот:
+   подпись может быть уже, клетки — нет. */
+const LIFE_CALLOUT_W = { card: 170, full: 190 };
+const LIFE_CALLOUT_W_TIGHT = 170;
+const LIFE_BAND_W = 120; /* зона подписей эпох справа */
+const LIFE_SCENE_PAD = 4; /* поле сцены, чтобы подписи не липли к краю */
+
+function lifeMetrics(opts) {
+  const o = opts || {};
+  const mode = o.mode === "full" ? "full" : o.mode === "narrow" ? "narrow" : "card";
+  const callouts = mode !== "narrow";
+  const { cell, gap, pitch } = lifePitch(o.cell);
+  const calloutW = callouts ? (o.calloutW ? Number(o.calloutW) : LIFE_CALLOUT_W[mode] || LIFE_CALLOUT_W.card) : 0;
+  const leftPad = callouts ? calloutW + 16 : 0;
+  const ageW = callouts ? LIFE_AGE_W : 0;
+  const rightPad = callouts ? LIFE_BAND_W : 0;
+  const numH = LIFE_NUM_H;
+  const gridW = LIFE_WEEKS_PER_YEAR * pitch - gap;
+  const gridX = leftPad + ageW;
+  const width = leftPad + ageW + gridW + rightPad + LIFE_SCENE_PAD;
+  return {
+    mode,
+    callouts,
+    cell,
+    gap,
+    pitch,
+    calloutW,
+    leftPad,
+    ageW,
+    rightPad,
+    numH,
+    gridW,
+    gridX,
+    /** правый край сетки */
+    gridRight: gridX + gridW,
+    width,
+    rowH: pitch,
+    /* Высота сцены от числа строк: одна функция на ширину и высоту, чтобы
+       SVG и сетка не могли разойтись по вертикали. */
+    heightFor: (years) => numH + Math.max(0, Number(years) || 0) * pitch,
+  };
+}
+
+/* Размер клетки от ширины карточки. Одна функция на карточку: и режим, и
+   клетка, и место под выноски с эпохами считаются здесь, поэтому разметка
+   и подгонка не могут разойтись. */
+function lifeCardLayout(root) {
+  const width = lifeCardWidth(root);
+  /* Поля карточки: 18 px с каждой стороны (см. .profile-card padding). */
+  const room = Math.max(220, width - 36);
+  /* Режим — по тому, влезает ли сцена с выносками при минимальной клетке.
+     Порог не «красивое число»: он выведен из lifeMetrics, поэтому если
+     завтра поменяется ширина выносок или зоны эпох, режим переключится
+     сам и сцена не начнёт обрезаться. */
+  const fits = (mode, cell) => lifeMetrics({ mode, cell }).width <= room;
+  /* Выноски занимают ~190 px слева и 120 справа. Если из-за них клетка
+     падает до 4–5 px, подписи вех уже не читаются, а сетка превращается в
+     кашу, — тогда лучше узкий режим без выносок: там клетка крупная, а
+     вехи идут списком под сеткой. Поэтому порог не «влезает хоть как-то»,
+     а «влезает с клеткой не мельче 6 px». */
+  const mode = fits("card", 6) ? "card" : "narrow";
+  /* Клетка — самая крупная, при которой сцена с выносками влезает в
+     карточку. Одна функция на всё: и режим, и размер подобраны из метрик,
+     поэтому разметка не может вылезти за край. */
+  let cell = 4;
+  for (let c = 12; c >= 4; c--) {
+    if (fits(mode, c)) {
+      cell = c;
+      break;
+    }
+  }
+  return { width, mode, cell, narrow: mode === "narrow" || cell <= LIFE_NARROW_CELL };
+}
+
 /* Раскладка подписей вех слева от графика.
 
    items — [{ id, week, text }], week — номер недели жизни (0 = первая).
@@ -761,20 +850,6 @@ function lifeCardWidth(root) {
   return pw > 0 ? pw : 900;
 }
 
-function lifeCardLayout(root) {
-  const width = lifeCardWidth(root);
-  const inner = Math.max(220, width - 40);
-  const isWide = width >= 760;
-  /* В узкой карточке выносок нет: на телефоне под сеткой включается
-     нумерованный список. Если и клетки выходят мельче 6 px — тоже. */
-  const mode = isWide ? "card" : "narrow";
-  const room = width - 56; /* поля карточки */
-  const byWidth = mode === "narrow" ? Math.floor((room - 6) / LIFE_WEEKS_PER_YEAR) : Math.floor((room - 170 - 24) / LIFE_WEEKS_PER_YEAR);
-  /* 12 px — это про размер «приятно смотреть», а не про читаемость:
-     в полном режиме клетка по умолчанию 16 px, в карточке столько не нужно. */
-  const cell = clampCell(Math.min(12, byWidth), mode);
-  return { width, inner, mode, cell, narrow: mode === "narrow" || cell <= LIFE_NARROW_CELL };
-}
 
 function clampCell(n, mode) {
   const min = mode === "full" ? LIFE_FULL_CELL_MIN : 4;
@@ -835,13 +910,45 @@ function lifeGraphModel(birth, today, horizon) {
   return { grid, bands, marks, todayWeek };
 }
 
+/* Самая крупная клетка, при которой сцена ещё влезает в ширину окна.
+   Подгоняем ТОЛЬКО по ширине: сетка тянется вниз на десятки строк, и
+   загонять её в высоту окна бессмысленно — тогда «Развернуть» показывало
+   бы клетки мельче карточки. По вертикали панель прокручивается, а по
+   горизонтали обрезки быть не должно: подписи эпох справа как раз и
+   задуманы так, чтобы читаться целиком. */
+function lifeOverlayRoom() {
+  const win = typeof window !== "undefined" ? window : null;
+  /* Панель оверлея уже окна на 24 px и тратит 32 px на боковые поля. */
+  return (win && win.innerWidth ? win.innerWidth : 1280) - 24 - 32;
+}
+
+/* Пара «клетка + ширина выноски», при которой сцена влезает в окно.
+   Сначала пробуем широкую подпись, потом узкую, и только потом уменьшаем
+   клетку: клетка важнее ширины подписи. */
+function lifeFullFit(cap) {
+  const roomW = lifeOverlayRoom();
+  const top = Math.max(4, Math.min(Number(cap) || LIFE_FULL_CELL_MAX, LIFE_FULL_CELL_MAX));
+  for (const cw of [LIFE_CALLOUT_W.full, LIFE_CALLOUT_W_TIGHT]) {
+    for (let c = top; c >= 4; c--) {
+      if (lifeMetrics({ mode: "full", cell: c, calloutW: cw }).width <= roomW) return { cell: c, calloutW: cw };
+    }
+  }
+  return { cell: 4, calloutW: LIFE_CALLOUT_W_TIGHT };
+}
+
+/* Самая крупная клетка, которая ещё влезает: потолок для кнопки «+». */
+function lifeFullCellCap() {
+  return lifeFullFit(LIFE_FULL_CELL_MAX).cell;
+}
+
 /* Живой размер клетки в полном режиме: кнопки «+» и «−» меняют lifeFullCell
    и перерисовывают оверлей. */
 function lifeFullGraphHTML() {
   const l = lifeState();
   const today = todayKey();
   if (!l.birth) return `<p class="muted small">Сначала введи дату рождения в профиле.</p>`;
-  return lifeGraphHTML({ mode: "full", cell: lifeFullCell, today, root: null });
+  const fit = lifeFullFit(lifeFullCell);
+  return lifeGraphHTML({ mode: "full", cell: fit.cell, calloutW: fit.calloutW, today, root: null });
 }
 
 /*
@@ -858,82 +965,98 @@ function lifeFullGraphHTML() {
    Геометрия общая: SVG-слой поверх левой зоны, строк сетки и правой зоны.
    Ничего не дублируется — различаются только параметры раскладки.
 */
+/* Лесенка недель эпохи для слоя подсветки: путь по клеткам from..to-1,
+   прямоугольниками по строкам. Первая строка — с колонки from%52 до конца
+   (или до to, если эпоха кончается в той же строке), средние — целиком,
+   последняя — до колонки (to-1)%52 включительно.
+   Возвращает SVG-путь в координатах сцены. */
+function lifeBandPath(from, to, m, numH) {
+  const colOf = (n) => n % LIFE_WEEKS_PER_YEAR;
+  const rowOf = (n) => Math.floor(n / LIFE_WEEKS_PER_YEAR);
+  const x0 = (col) => m.gridX + col * m.pitch;
+  const y0 = (row) => numH + row * m.rowH;
+  const parts = [];
+  const r1 = rowOf(from);
+  const r2 = rowOf(Math.max(from, to - 1));
+  for (let row = r1; row <= r2; row++) {
+    const c1 = row === r1 ? colOf(from) : 0;
+    const c2 = row === r2 ? colOf(to - 1) : LIFE_WEEKS_PER_YEAR - 1;
+    if (c2 < c1) continue;
+    const x = x0(c1);
+    const y = y0(row);
+    const w = x0(c2) + m.cell - x;
+    const h = m.cell;
+    parts.push(`M${x} ${y}h${w}v${h}h${-w}z`);
+  }
+  return parts.join("");
+}
+
+/*
+   Разметка графика.
+
+   ОДНА СЦЕНА (.life-scene, position: relative, width из lifeMetrics)
+   держит всё: SVG-слой, колонку возраста и сетку. Координаты в SVG и в
+   разметке берутся из одного lifeMetrics — поэтому они не могут разойтись.
+   Сетка и номера недель сдвинуты на gridX (выноски + возраст); у самих
+   .life-grid и .life-week-nums никаких своих отступов нет.
+
+   SVG лежит ПОВЕРХ сетки (z-index выше, pointer-events: none), иначе
+   линии и кольца прячутся под клетками. Наведение ловят только подписи
+   (в своей левой зоне) и бейджи вех (у них расширена область попадания).
+
+   mode = "card" | "narrow" | "full" — различаются только метрики: размер
+   клетки и наличие выносок. Двух копий разметки нет.
+*/
 function lifeGraphHTML(opts) {
   const o = opts || {};
-  const mode = o.mode === "full" ? "full" : o.mode === "narrow" ? "narrow" : "card";
   const l = lifeState();
   const today = o.today || todayKey();
   if (!isIsoDate(l.birth)) {
     return `<p class="muted small">Введи дату рождения — покажем календарь недель.</p>`;
   }
   const { grid, bands, marks } = lifeGraphModel(l.birth, today, l.years);
-  const { cell, pitch, gap } = lifePitch(o.cell);
-  const callouts = mode !== "narrow";
-  const calloutWidth = mode === "full" ? 190 : 170;
-  const leftPad = callouts ? calloutWidth + 24 : 0;
-  const rightPad = callouts ? 120 : 0;
-  const ageW = 24;
-  const numH = 12;
-  const rowH = pitch;
-  const gridW = LIFE_WEEKS_PER_YEAR * pitch - gap;
-  const gridH = grid.years.length * rowH - gap;
-  /* Ширина SVG — зона выносок + колонка возраста + сетка + подписи эпох.
-     Возраст стоит ВПЛОТНУЮ к клеткам (как в «Жизни в неделях»), а зона
-     выносок — левее него: иначе подписи возраста уезжали от сетки на всю
-     ширину выносок и читались как чужие. */
-  const width = leftPad + ageW + gridW + rightPad;
-  const height = numH + gridH;
+  const m = lifeMetrics({ mode: o.mode, cell: o.cell });
+  const { cell, gap, pitch, gridX, numH, rowH } = m;
+  const height = m.heightFor(grid.years.length);
 
-  /* Y каждой строки в координатах SVG и в координатах сетки. */
-  /* Y строк в координатах SVG: сверху строка номеров недель (numH),
-     дальше по pitch. Раскладка выносок считает от этих же чисел — тогда
-     кольцо попадает ровно в центр клетки. */
+  /* Y строк в координатах SVG: сверху строка номеров недель, дальше pitch. */
   const rowsTopSvg = grid.years.map((_, y) => numH + y * rowH);
-  /* Левый край сетки внутри SVG: сначала зона выносок, потом возраст. */
-  const gridX = leftPad + ageW;
-
-  const colorOfWeek = {};
-  grid.years.forEach((cells, y) => {
-    cells.forEach((c) => {
-      colorOfWeek[c.n] = c;
-    });
-  });
 
   const rows = grid.years
-    .map((cells, y) => {
+    .map((cells) => {
       const body = cells
         .map((c) => {
           /* Цвет эпохи важнее «прожито/не прожито»: он и есть содержание.
-             Уже посчитан в lifeGrid по началу недели — второй копии правил
-             здесь нет. Прожитые недели — полным цветом, будущие бледным. */
+             Уже посчитан в lifeGrid по началу недели. */
           const cls = ["life-cell"];
           if (c.current) cls.push("life-now");
           else if (c.lived) cls.push("life-lived");
           if (c.epoch) cls.push(`life-ep-${c.epoch}`, c.future ? "life-ep-future" : "life-ep-past");
-          const hits = marks.filter((m) => m.week === c.n);
+          const hits = marks.filter((mk) => mk.week === c.n);
           let badge = "";
-          if (hits.length && mode === "narrow") {
-            /* Телефон: кружок с номером, текст — в списке под сеткой. */
+          if (hits.length && m.mode === "narrow") {
             const n = marks.indexOf(hits[0]) + 1;
-            badge = `<span class="life-mark life-mark-num" data-mark-week="${c.n}" style="--mk: var(--life-${hits[0].color})">${n}</span>`;
+            badge = `<span class="life-mark life-mark-num" data-mark-week="${c.n}" data-mark-id="${escapeHtml(hits[0].id)}" style="--mk: var(--life-${hits[0].color})">${n}</span>`;
           } else if (hits.length) {
-            const m = hits[0];
-            badge = `<span class="life-mark" data-mark-week="${c.n}" style="--mk: var(--life-${m.color})" title="${escapeHtml(hits.map((x) => x.text).join(" · "))}"></span>`;
+            const mk = hits[0];
+            badge = `<span class="life-mark" data-mark-week="${c.n}" data-mark-id="${escapeHtml(mk.id)}" style="--mk: var(--life-${mk.color})" title="${escapeHtml(hits.map((x) => x.text).join(" · "))}"></span>`;
           }
-          const title = `${y} лет, ${(c.n % LIFE_WEEKS_PER_YEAR) + 1}-я неделя${c.key ? ": " + c.key : ""}`;
-          /* data-ep — чтобы наведение на подпись эпохи подсвечивало её недели. */
-          const epAttr = c.epochBand ? ` data-ep="${escapeHtml(c.epochBand)}"` : "";
-          return `<i class="${cls.join(" ")}"${epAttr} style="width:${cell}px;height:${cell}px" title="${escapeHtml(title)}">${badge}</i>`;
+          const title = `${c.n % LIFE_WEEKS_PER_YEAR === 0 ? c.n / LIFE_WEEKS_PER_YEAR : Math.floor(c.n / LIFE_WEEKS_PER_YEAR)} лет, ${(c.n % LIFE_WEEKS_PER_YEAR) + 1}-я неделя${c.key ? ": " + c.key : ""}`;
+          return `<i class="${cls.join(" ")}" style="width:${cell}px;height:${cell}px" title="${escapeHtml(title)}">${badge}</i>`;
         })
         .join("");
-      const yearsLeft = callouts ? "" : "";
-      return `<div class="life-row" style="height:${cell}px;gap:${gap}px">${yearsLeft}<div class="life-week-cells" style="gap:${gap}px">${body}</div></div>`;
+      /* Высота строки — pitch, то есть клетка вместе с зазором: тогда
+         строка i начинается ровно на i*pitch, как и считает lifeMetrics.
+         Если оставить высоту по клетке и добавить gap у контейнера, сетка
+         становится выше SVG и кольца уезжают вверх. */
+      return `<div class="life-row" style="height:${pitch}px;gap:${gap}px"><div class="life-week-cells" style="gap:${gap}px">${body}</div></div>`;
     })
     .join("");
 
-  /* Возраст слева: подпись на первой строке каждого пятого года. */
+  /* Возраст: подпись на первой строке каждого пятого года. Высота строки
+     равна шагу сетки, поэтому подпись «25» стоит у 25-й строки. */
   const ages = grid.years
-    .map((_, y) => `<b class="life-age" data-age="${y}" style="height:${cell}px;line-height:${cell}px;font-size:${Math.min(10, Math.max(7, cell))}px">${y % 5 === 0 ? y : ""}</b>`)
+    .map((_, y) => `<b class="life-age" data-age="${y}" style="height:${pitch}px;line-height:${pitch}px;font-size:${Math.min(10, Math.max(7, cell))}px">${y % 5 === 0 ? y : ""}</b>`)
     .join("");
 
   /* Номера недель года сверху: 1, 5, 10 … 50. */
@@ -943,113 +1066,147 @@ function lifeGraphHTML(opts) {
     return `<span class="life-wnum" style="width:${cell}px;font-size:${Math.min(9, Math.max(6, cell - 1))}px">${label}</span>`;
   }).join("");
 
-  /* Подписи эпох справа: название по вертикали посередине диапазона. */
-  const bandLabels = callouts
+  /* Подписи эпох справа: название по вертикали посередине диапазона и
+     короткая черта к сетке. */
+  const bandLabels = m.callouts
     ? bands
         .map((b) => {
-          const top = (Math.floor(b.from / LIFE_WEEKS_PER_YEAR)) * rowH;
-          /* to — «до, не включая», поэтому последняя строка считается по
-             to - 1: иначе подпись эпохи уезжает на строку ниже. */
-          const bottom = Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR) * rowH + cell;
+          const top = numH + Math.floor(b.from / LIFE_WEEKS_PER_YEAR) * rowH;
+          /* Низ полосы — начало следующей строки после последней недели
+             эпохи, БЕЗ +cell: иначе полоса залезает на 12 px в следующую
+             эпоху, и её область наведения перекрывает соседнюю. */
+          const bottom = numH + Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR) * rowH + cell;
           const midY = (top + bottom) / 2;
-          const x = gridX + gridW;
-          return `<g class="life-band" data-band="${escapeHtml(b.id)}" data-color="${escapeHtml(b.color)}">
-            <line x1="${x}" y1="${midY}" x2="${x + 16}" y2="${midY}" stroke="var(--life-${b.color})" stroke-width="1.5" />
-            <text x="${x + 22}" y="${midY}" class="life-band-name" style="--mk: var(--life-${b.color})" transform="rotate(-90 ${x + 22} ${midY})" text-anchor="middle" dominant-baseline="middle">${escapeHtml(b.name)}</text>
+          /* Область наведения — по СТРОКАМ, а не по пиксельной полосе: две
+             эпохи, которые начинаются в одной строке (школа кончается, универ
+             начинается в той же неделе года), иначе налезали бы друг на
+             друга, и мышь попадала бы в соседнюю. */
+          const rowTop = Math.floor(b.from / LIFE_WEEKS_PER_YEAR);
+          const rowBot = Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR);
+          const hitTop = numH + rowTop * rowH;
+          const hitBottom = numH + (rowBot + 1) * rowH;
+          const x = m.gridRight;
+          /* Название пишется снизу вверх вдоль сетки — так же, как эпохи в
+             «Жизни в неделях»: одна строка не растягивает строку сетки.
+             Точка поворота считается от СЕРЕДИНЫ строки, иначе слово уедет
+             вбок и обрежется краем сцены. */
+          const tx = x + 22;
+          /* Название пишется вдоль сетки, поэтому его «ширина» — это высота
+             полосы эпохи. Длинное имя иначе вылезло бы на соседние эпохи,
+             поэтому обрезаем по знакам, а не по пикселям: у нас нет
+             измерителя текста, зато есть стабильная оценка 1 знак ≈ 6.2 px
+             при шрифте 11 px. */
+          const span = Math.max(24, bottom - top);
+          const maxChars = Math.max(6, Math.floor((span - 8) / 6.2));
+          const label = b.name.length > maxChars ? b.name.slice(0, Math.max(4, maxChars - 1)).trimEnd() + "…" : b.name;
+          /* Цвет задаём на группе: и черта, и название берут его из --mk.
+             Если оставить цвет только на линии, название окажется серым. */
+          return `<g class="life-band" data-band="${escapeHtml(b.id)}" data-color="${escapeHtml(b.color)}" style="--mk: var(--life-${b.color})" title="${escapeHtml(b.name)}">
+            <line class="life-band-line" x1="${x}" y1="${midY}" x2="${x + 10}" y2="${midY}" />
+            <rect class="life-band-hit" x="${x}" y="${hitTop}" width="${LIFE_BAND_W}" height="${Math.max(1, hitBottom - hitTop)}" />
+            <text class="life-band-name" transform="translate(${tx} ${midY}) rotate(-90)" text-anchor="middle" dominant-baseline="middle">${escapeHtml(label)}</text>
           </g>`;
         })
         .join("")
     : "";
 
-  /* Выноски вех слева. Раскладка — чистая функция, проверяется тестами. */
-  const calloutItems = marks.map((m) => ({ id: m.id, week: m.week, text: m.text }));
-  const layout = callouts
+  /* Слой подсветки эпохи: на каждую эпоху свой путь-лесенка. Внешний
+     прямоугольник минус контур — это и есть затемнение через fill-rule:
+     evenodd; контур обводим цветом эпохи. Слои скрыты и включаются одним
+     классом на контейнере — сетку не трогаем, тысячи клеток не перекрашиваем. */
+  const bandLayers = m.callouts
+    ? `<g class="life-band-layers">
+        ${bands
+          .map((b) => {
+            const path = lifeBandPath(b.from, Math.min(b.to, grid.total), m, numH);
+            if (!path) return "";
+            const full = `M0 0H${m.width}V${height}H0z`;
+            return `<g class="life-band-layer" data-band-layer="${escapeHtml(b.id)}" style="--mk: var(--life-${b.color})">
+              <path class="life-band-shade" d="${full}${path}" fill-rule="evenodd" />
+              <path class="life-band-outline" d="${path}" />
+            </g>`;
+          })
+          .join("")}
+      </g>`
+    : "";
+
+  /* Подписи вех слева. Раскладка — чистая функция, проверяется тестами.
+     Сама подпись видна всегда, а линия и кольцо — только у наведённой. */
+  const calloutItems = marks.map((mk) => ({ id: mk.id, week: mk.week, text: mk.text }));
+  const layout = m.callouts
     ? calloutLayout(calloutItems, cell, rowsTopSvg, {
-        xRight: leftPad - 18,
-        width: calloutWidth,
+        xRight: m.leftPad - 12,
+        width: m.calloutW,
         gridX,
-        ring: Math.max(2.5, cell * 0.55),
+        ring: Math.max(3, Math.round(cell * 0.62)),
       })
     : [];
   const markColor = {};
-  marks.forEach((m) => {
-    markColor[m.id] = m.color;
+  marks.forEach((mk) => {
+    markColor[mk.id] = mk.color;
   });
 
-  /* ── интерактивный слой: выноска и подсветка эпохи появляются по наведению ──
-
-     Постоянных выносок больше нет: подпись вехи — это текст на прозрачном
-     прямоугольнике, он виден всегда, а линия и кольцо появляются, когда на
-     него (или на его кружок на сетке) навели мышь или палец. Так сетка не
-     зарастает диагоналями, а связь «подпись → неделя» не теряется. */
   const calloutGroups = layout
     .map((p) => {
-      const color = `var(--life-${markColor[p.id] || "c1"})`;
-      const ringR = p.ring;
-      const textY = p.y + 11;
+      /* lifeColorFor отдаёт уже готовое имя палитры («c3»), поэтому здесь
+         одна подстановка, а не «var(--life-var(--life-c3))». */
+      const color = `var(--life-${String(markColor[p.id] || "c1").replace(/^var\(--life-(.+)\)$/, "$1")})`;
+      /* Строки подписи идут сверху вниз от её верхнего края, а не от
+         «y + 11»: иначе повисшая вторая строка уезжает за низ плашки. */
       const lines = p.lines
-        .map((ln, i) => `<tspan x="${p.x + p.w}" dy="${i === 0 ? 0 : 13}">${escapeHtml(ln)}</tspan>`)
+        .map((ln, i) => `<tspan x="${p.x + p.w}" y="${p.y + 11 + i * 13}">${escapeHtml(ln)}</tspan>`)
         .join("");
-      return `<g class="life-callout" data-callout="${escapeHtml(p.id)}" data-week="${p.week}">
-        <rect class="life-callout-hit" x="${p.x - 4}" y="${p.y - 2}" width="${p.w + 8}" height="${p.h + 4}" rx="4" />
-        <text class="life-callout-text" x="${p.x + p.w}" y="${textY}" text-anchor="end">${lines}</text>
-        <line class="life-callout-line" x1="${p.line.x1}" y1="${p.line.y1}" x2="${p.line.x2}" y2="${p.line.y2}" stroke="${color}" />
-        <circle class="life-callout-ring" cx="${p.cx}" cy="${p.cy}" r="${ringR}" fill="none" stroke="${color}" />
-        <circle class="life-callout-dot" cx="${p.cx}" cy="${p.cy}" r="${Math.max(1, ringR / 3)}" fill="${color}" />
+      /* Линия: тёмная подложка шире и сам цвет поверх — читается и на
+         яркой сетке, и на тёмной. */
+      return `<g class="life-callout" data-callout="${escapeHtml(p.id)}" data-week="${p.week}" style="--mk: ${color}">
+        <rect class="life-callout-hit" x="${p.x - 6}" y="${p.y - 3}" width="${p.w + 12}" height="${p.h + 6}" rx="5" />
+        <text class="life-callout-text" text-anchor="end">${lines}</text>
+        <g class="life-callout-leader">
+          <line class="life-callout-back" x1="${p.line.x1}" y1="${p.line.y1}" x2="${p.line.x2}" y2="${p.line.y2}" />
+          <line class="life-callout-line" x1="${p.line.x1}" y1="${p.line.y1}" x2="${p.line.x2}" y2="${p.line.y2}" />
+          <circle class="life-callout-ring" cx="${p.cx}" cy="${p.cy}" r="${p.ring}" />
+          <circle class="life-callout-dot" cx="${p.cx}" cy="${p.cy}" r="${Math.max(1.5, p.ring / 3)}" />
+        </g>
       </g>`;
     })
     .join("");
 
-  /* Невидимые мишени для наведения прямо на клетку: у каждой вехи —
-     прямоугольник вокруг её недели. По ним же ловит и тач, и мышь. */
-  const markTargets = layout
-    .map(
-      (p) =>
-        `<rect class="life-mark-hit" data-callout-target="${escapeHtml(p.id)}" x="${p.cx - cell / 2 - 1}" y="${p.cy - cell / 2 - 1}" width="${cell + 2}" height="${cell + 2}" />`
-    )
-    .join("");
-
-  const svg = callouts
-    ? `<svg class="life-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+  const svg = m.callouts
+    ? `<svg class="life-svg" width="${m.width}" height="${height}" viewBox="0 0 ${m.width} ${height}" aria-hidden="true">
+        ${bandLayers}
         ${bandLabels}
-        ${markTargets}
         ${calloutGroups}
       </svg>`
     : "";
 
   /* Телефон: нумерованный список «1 — 12.03.2024 — текст» под сеткой. */
-  const narrowList = mode === "narrow" && marks.length
-    ? `<ol class="life-mark-list">${marks
-        .map(
-          (m) => `<li value="${marks.indexOf(m) + 1}"><span class="life-mark-num" style="--mk: var(--life-${m.color})">${marks.indexOf(m) + 1}</span>
-            <span class="muted small">${m.date.split("-").reverse().join(".")}</span>
-            <span>${escapeHtml(m.text)}</span></li>`
-        )
-        .join("")}</ol>`
-    : "";
+  const narrowList =
+    m.mode === "narrow" && marks.length
+      ? `<ol class="life-mark-list">${marks
+          .map(
+            (mk) => `<li value="${marks.indexOf(mk) + 1}"><span class="life-mark-num" style="--mk: var(--life-${mk.color})">${marks.indexOf(mk) + 1}</span>
+            <span class="muted small">${mk.date.split("-").reverse().join(".")}</span>
+            <span>${escapeHtml(mk.text)}</span></li>`
+          )
+          .join("")}</ol>`
+      : "";
 
-  /* Легенда эпох — она нужна во всех режимах, это подписи цветов. */
   const legend = bands.length
     ? `<div class="life-legend">${bands
-        .map((b) => `<span class="life-legend-item" style="--mk: var(--life-${b.color})"><i class="life-chip life-ep-${b.color} life-ep-past"></i>${escapeHtml(b.name)}</span>`)
+        .map((b) => `<span class="life-legend-item" data-legend-band="${escapeHtml(b.id)}" style="--mk: var(--life-${b.color})"><i class="life-chip life-ep-${b.color} life-ep-past"></i>${escapeHtml(b.name)}</span>`)
         .join("")}</div>`
     : "";
 
-  /* Раскладка: SVG лежит ПОВЕРХ зоны сетки и едет вместе с ней при
-     горизонтальной прокрутке — иначе выноски и подписи эпох отрывались бы
-     от клеток. Поэтому SVG внутри того же скроллера, что и сетка, а
-     колонка возраста идёт отдельно и прилипает слева.
-     Слой сетки: [возраст 24][выноски 194][сетка][эпохи 120] — координаты
-     SVG считаются от левого края зоны выносок, то есть от 0. */
   return `
-    <div class="life-graph life-graph-${mode}" data-mode="${mode}" style="--life-cell:${cell}px;--life-gap:${gap}px;--life-pitch:${pitch}px;--life-left:${leftPad}px;--life-right:${rightPad}px">
-      <div class="life-grid-wrap" style="padding-left:${leftPad}px">
-        <div class="life-age-col" style="flex-basis:${ageW}px;gap:${gap}px;padding-top:${numH}px">${ages}</div>
-        <div class="life-grid-scroll">
-          <div class="life-grid-layer" style="min-width:${width - leftPad}px">
-            ${svg}
-            <div class="life-week-nums" style="gap:${gap}px;padding-left:${ageW}px">${weekNums}</div>
-            <div class="life-grid" style="gap:${gap}px;padding-left:${ageW}px;padding-right:${rightPad}px">${rows}</div>
+    <div class="life-graph life-graph-${m.mode}" data-mode="${m.mode}" data-cell="${cell}" data-callout-w="${m.calloutW}"
+         style="--life-cell:${cell}px;--life-gap:${gap}px;--life-pitch:${pitch}px;--life-left:${m.leftPad}px;--life-age:${m.ageW}px;--life-num:${numH}px">
+      <div class="life-scroll">
+        <div class="life-scene" data-life-scene style="width:${m.width}px;height:${height}px">
+          ${svg}
+          <div class="life-age-col" style="left:${m.leftPad}px;top:${numH}px;width:${m.ageW}px">${ages}</div>
+          <div class="life-grid-body" style="left:${gridX}px;top:0">
+            <div class="life-week-nums" style="gap:${gap}px;height:${numH}px">${weekNums}</div>
+            <div class="life-grid">${rows}</div>
           </div>
         </div>
       </div>
@@ -1202,102 +1359,237 @@ function lifeOverlayRedraw() {
   if (body) body.innerHTML = lifeFullGraphHTML();
   const count = overlay.querySelector("[data-life-overlay-count]");
   if (count) count.textContent = lifeOverlayCount();
+  /* Подпись и границы кнопок — по РЕАЛЬНО нарисованной клетке, а не по
+     желаемой: иначе в нешироком окне подпись обещала бы 16 px, а клетки
+     были бы 9. */
+  const shown = lifeFullFit(lifeFullCell).cell;
+  const cap = lifeFullCellCap();
   const label = overlay.querySelector("[data-life-zoom-label]");
-  if (label) label.textContent = `${lifeFullCell} px`;
+  if (label) label.textContent = `${shown} px`;
   const minus = overlay.querySelector('[data-life-zoom="-1"]');
   const plus = overlay.querySelector('[data-life-zoom="1"]');
-  if (minus) minus.disabled = lifeFullCell <= LIFE_FULL_CELL_MIN;
-  if (plus) plus.disabled = lifeFullCell >= LIFE_FULL_CELL_MAX;
+  if (minus) minus.disabled = shown <= 4;
+  if (plus) plus.disabled = shown >= cap;
 }
 
-/* ─────────── наведение: выноска и подсветка эпохи ───────────
+/* Экранирование для querySelector: id вида «e-1a2b» безопасны, но вехи
+   могут прийти с сервера с чем угодно — лучше не падать на кавычке. */
+function cssEsc(s) {
+  const v = String(s == null ? "" : s);
+  if (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") return CSS.escape(v);
+  return v.replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
+}
 
-   Один делегированный обработчик на весь график: наведение на подпись вехи,
-   на её кружок на сетке или на любую клетку эпохи. Мышь и перо — mouseover,
-   палец — pointerdown (на тачфоне наведения нет, поэтому короткое касание
-   работает как наведение). Состояние снимается при уходе за пределы
-   графика и при перерисовке. */
+/* ─────────── наведение ───────────
+
+   Правила, из которых собран обработчик:
+
+   1. Наведение реагирует ТОЛЬКО на цели: подпись вехи [data-callout],
+      бейдж вехи на клетке [data-mark-id], подпись эпохи [data-band].
+      Над клетками, зазорами и пустым местом обработчик ничего не делает и
+      ничего не сбрасывает — раньше сброс на каждой границе клетки и был
+      тем морганием.
+   2. Состояние меняется только когда оно реально меняется: лишних записей
+      в DOM нет.
+   3. Подсветка эпохи — один класс на слой в SVG. Сетка при этом не
+      перекрашивается: ни filter, ни box-shadow на клетках.
+   4. Подсветка эпохи при движении мыши по сетке — по координатам, не по
+      клеткам: pointermove на сетке переводится в номер недели арифметикой,
+      и меняется только подпись эпохи справа. rAF-ограничение, чтобы
+      движение мыши не вызывало больше одного пересчёта за кадр.
+*/
+
+/* Номер недели по координатам внутри сетки. Зазор между клетками
+   относится к ближайшей клетке — иначе на границе клетки номер «прыгает». */
+function lifeWeekAtPoint(x, y, m, total) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (y < 0) return null;
+  const col = Math.floor((x + m.gap / 2) / m.pitch);
+  const row = Math.floor(y / m.pitch);
+  if (col < 0 || col >= LIFE_WEEKS_PER_YEAR) return null;
+  const week = row * LIFE_WEEKS_PER_YEAR + col;
+  if (!Number.isFinite(total) || week >= total) return null;
+  return week;
+}
+
+/* Какая эпоха действует в эту неделю: from ≤ n < to. */
+function lifeBandAtWeek(bands, week) {
+  if (week === null || week === undefined) return null;
+  for (const b of bands || []) {
+    if (week >= b.from && week < b.to) return b;
+  }
+  return null;
+}
+
 function bindLifeHover(root) {
   if (!root || root.__vpHover) return;
   root.__vpHover = true;
 
-  /* Подсветка — ОДНИМ классом на графике, а не классами на тысячах клеток.
-     Раньше на каждое движение мыши 961 клетке добавлялся класс, и наведение
-     стоило ~70 мс; в браузере это заметные рывки. Теперь CSS сам красит
-     недели нужной эпохи по data-ep: .life-graph[data-lit="a"] …
-     Снять/поставить два атрибута — доли миллисекунды. */
-  let litBand = null;
-  let litMark = null;
+  /* Текущее состояние: какая веха наведена и какая эпоха подсвечена.
+     Держим в памяти, чтобы не читать DOM на каждое движение. */
+  let markId = null;
+  let bandId = null;
 
-  const graphOf = (el) => {
-    const g = el.closest ? el.closest(".life-graph") : null;
-    return g || root.querySelector(".life-graph");
+  const graphs = () => root.querySelectorAll(".life-graph");
+
+  const setMark = (id) => {
+    if (markId === id) return;
+    graphs().forEach((g) => {
+      if (id) g.setAttribute("data-lit-mark", id);
+      else g.removeAttribute("data-lit-mark");
+    });
+    root.querySelectorAll(".life-callout.life-hover, .life-mark.life-hover").forEach((n) => n.classList.remove("life-hover"));
+    if (id) {
+      const g = root.querySelector(`[data-callout="${cssEsc(id)}"]`);
+      if (g) g.classList.add("life-hover");
+      /* Бейдж на клетке — вторая половина той же вехи: подсвечиваем и его. */
+      root.querySelectorAll(`[data-mark-id="${cssEsc(id)}"]`).forEach((n) => n.classList.add("life-hover"));
+    }
+    markId = id;
   };
 
-  const clear = () => {
-    root.querySelectorAll(".life-graph").forEach((g) => {
-      g.removeAttribute("data-lit");
-      g.removeAttribute("data-lit-mark");
+  const setBand = (id) => {
+    if (bandId === id) return;
+    graphs().forEach((g) => {
+      if (id) g.setAttribute("data-lit-band", id);
+      else g.removeAttribute("data-lit-band");
     });
     root.querySelectorAll(".life-band-hover").forEach((n) => n.classList.remove("life-band-hover"));
-    root.querySelectorAll(".life-callout.life-hover").forEach((n) => n.classList.remove("life-hover"));
-    litBand = null;
-    litMark = null;
+    if (id) {
+      const b = root.querySelector(`[data-band="${cssEsc(id)}"]`);
+      if (b) b.classList.add("life-band-hover");
+      const lay = root.querySelector(`[data-band-layer="${cssEsc(id)}"]`);
+      if (lay) lay.classList.add("life-band-layer-on");
+    }
+    bandId = id;
   };
 
-  const highlightBand = (el) => {
-    const g = el.closest("[data-band]");
-    const cell = el.closest("[data-ep]");
-    const id = g ? g.dataset.band : cell ? cell.dataset.ep : null;
-    if (!id) return false;
-    if (litBand === id) return true;
-    if (litMark) clear();
-    litBand = id;
-    /* CSS красит по ЦВЕТУ эпохи: клетки уже размечены life-ep-cN, и
-       отдельный список id для них не нужен. Цвет берём у самой подписи. */
-    const bandEl = root.querySelector(`[data-band="${id}"]`);
-    const chip = bandEl ? bandEl.querySelector(".life-band-name") : null;
-    const color = bandEl && bandEl.dataset.color ? bandEl.dataset.color : "";
-    const host = graphOf(el);
-    if (host) host.setAttribute("data-lit", color || "");
-    if (bandEl) bandEl.classList.add("life-band-hover");
-    return true;
+  /* Найти цель среди предков узла: только три разрешённых вида. */
+  const targetOf = (el) => {
+    if (!el || !el.closest) return null;
+    const mark = el.closest("[data-callout]");
+    if (mark) return { kind: "mark", id: mark.dataset.callout };
+    const badge = el.closest("[data-mark-id]");
+    if (badge) return { kind: "mark", id: badge.dataset.markId };
+    const band = el.closest("[data-band]");
+    if (band) return { kind: "band", id: band.dataset.band };
+    return null;
   };
 
-  const highlightCallout = (el) => {
-    const g = el.closest("[data-callout]");
-    const hit = el.closest("[data-callout-target]");
-    const id = g ? g.dataset.callout : hit ? hit.dataset.calloutTarget : null;
-    if (!id) return false;
-    if (litMark === id) return true;
-    const wasBand = litBand;
-    if (wasBand) clear();
-    litMark = id;
-    const host = graphOf(el);
-    if (host && g) host.setAttribute("data-lit-mark", g.dataset.week);
-    if (g) g.classList.add("life-hover");
-    return true;
+  const apply = (t) => {
+    if (!t) return;
+    if (t.kind === "mark") {
+      setBand(null);
+      setMark(t.id);
+    } else {
+      setMark(null);
+      setBand(t.id);
+    }
   };
 
-  const onMove = (e) => {
-    const t = e.target;
-    if (!t || !t.closest) return;
-    /* Сначала веха, потом эпоха: подпись вехи лежит поверх пустого места и
-       может пересекаться с зоной эпохи. */
-    if (highlightCallout(t)) return;
-    if (highlightBand(t)) return;
-    clear();
-  };
-
-  root.addEventListener("mouseover", (e) => {
-    onMove(e);
+  /* Наведение мышью и пером. Слушаем over/out на корне: реагируем только
+     на разрешённые цели, всё остальное — не наше дело. */
+  root.addEventListener("pointerover", (e) => {
+    const t = targetOf(e.target);
+    if (!t) return;
+    apply(t);
   });
-  root.addEventListener("mouseleave", clear);
+  root.addEventListener("pointerout", (e) => {
+    const from = targetOf(e.target);
+    if (!from) return;
+    const to = targetOf(e.relatedTarget);
+    if (to) {
+      /* Перешли с одной цели на другую — просто переключаем. */
+      apply(to);
+      return;
+    }
+    /* Ушли из цели в пустоту. Если это подпись вехи — снимаем её; если
+       эпоха — снимаем эпоху, но только когда ушли с её подписи, а не
+       просто проехали по клетке (клетки целями не считаются). */
+    if (from.kind === "mark") setMark(null);
+    else setBand(null);
+  });
+  root.addEventListener("pointerleave", () => {
+    setMark(null);
+    setBand(null);
+  });
+
+  /* Касание: короткое касание подписи или бейджа включает то же состояние,
+     касание вне целей — сбрасывает. */
   root.addEventListener("pointerdown", (e) => {
-    onMove(e);
+    if (e.pointerType === "mouse") return;
+    const t = targetOf(e.target);
+    if (t) apply(t);
+    else {
+      setMark(null);
+      setBand(null);
+    }
   });
-  root.addEventListener("focusin", onMove);
-  root.addEventListener("focusout", clear);
+
+  /* ── движение по сетке: какая эпоха под курсором ──
+
+     Считаем по координатам, а не по клеткам: 3848 элементов не участвуют.
+     Результат — только подпись эпохи справа (setBand), сетка не меняется. */
+  const bandModel = () => {
+    const l = lifeState();
+    if (!isIsoDate(l.birth)) return { bands: [], total: 0 };
+    const model = lifeGraphModel(l.birth, todayKey(), l.years);
+    return { bands: model.bands, total: model.grid.total };
+  };
+
+  let raf = 0;
+  let pending = null;
+  const flush = () => {
+    raf = 0;
+    const p = pending;
+    pending = null;
+    if (!p) return;
+    const { bands, total } = bandModel();
+    const week = lifeWeekAtPoint(p.x, p.y, p.m, total);
+    const band = lifeBandAtWeek(bands, week);
+    if (band) setBand(band.id);
+    else if (markId === null) setBand(null);
+  };
+
+  root.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") return;
+    /* Пока курсор на подписи вехи или эпохи, координатный ховер не работает:
+       у этих целей своё состояние, и перебивать его нельзя. */
+    if (targetOf(e.target)) return;
+    const gridBody = e.target && e.target.closest ? e.target.closest(".life-grid-body") : null;
+    if (!gridBody) return;
+    const graph = gridBody.closest(".life-graph");
+    const scene = gridBody.closest(".life-scene");
+    if (!graph || !scene || !scene.getBoundingClientRect || !gridBody.getBoundingClientRect) return;
+    const box = scene.getBoundingClientRect();
+    const gb = gridBody.getBoundingClientRect();
+    /* Размеры берём из метрик — тех же, из которых построена разметка.
+       Читать пиксели из CSS-переменных было бы хрупко: строка вида «12px»
+       легко превращается в NaN, и тогда весь ховер молчит. */
+    const m = lifeMetrics({
+      mode: graph.dataset.mode,
+      cell: Number(graph.dataset.cell) || 12,
+      calloutW: Number(graph.dataset.calloutW) || undefined,
+    });
+    /* Координаты внутри сетки. Начало сетки знаем из метрик, но на случай
+       масштабирования браузера берём реальную ширину сетки и растягиваем
+       шаг: так ховер не разъедется при зуме. */
+    const scale = gb.width && m.gridW ? gb.width / m.gridW : 1;
+    pending = {
+      x: (e.clientX - box.left - m.gridX * scale) / (scale || 1),
+      y: (e.clientY - box.top - m.numH * scale) / (scale || 1),
+      m,
+    };
+    if (!raf) raf = (typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16))(flush);
+  });
+
+  root.addEventListener("pointerleave", () => {
+    if (raf) {
+      (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout)(raf);
+      raf = 0;
+    }
+    pending = null;
+  });
 }
 
 function openLifeOverlay() {
@@ -1308,6 +1600,9 @@ function openLifeOverlay() {
     lifeOverlayRedraw();
     return existing;
   }
+  /* Потолок окна: если запомненная клетка больше влезающей, «+» была бы
+     активна и ничего не делала. Подтягиваем к потолку. */
+  lifeFullCell = Math.min(lifeFullCell, lifeFullCellCap());
   lifeOverlayPrevFocus = document.activeElement && document.activeElement.focus ? document.activeElement : null;
   lifeOverlayPrevOverflow = document.body.style.overflow;
   document.body.style.overflow = "hidden";
@@ -1330,7 +1625,12 @@ function openLifeOverlay() {
     const zoom = t.closest("[data-life-zoom]");
     if (zoom) {
       const dir = Number(zoom.dataset.lifeZoom) > 0 ? 1 : -1;
-      lifeFullCell = clampCell(lifeFullCell + dir * 2, "full");
+      /* Считаем от ЖЕЛАЕМОЙ клетки, а не от показанной: в узком окне
+         показанная уже урезана потолком, и «−» от неё не сдвинул бы ничего.
+         Нижняя граница здесь 4, а не «минимум полного режима» (10):
+         в окне 1024 px потолок влезания — 9 px, и с минимумом 10 кнопка
+         «−» упиралась в него, не уменьшая ничего. */
+      lifeFullCell = Math.min(LIFE_FULL_CELL_MAX, Math.max(4, lifeFullCell + dir * 2));
       lifeOverlayRedraw();
       return;
     }
@@ -1419,10 +1719,22 @@ function renderLife(today) {
   if (lifeOverlayOpen()) lifeOverlayRedraw();
 }
 
-/* Прокрутка сетки в карточке: сейчас — вправо, к сегодняшней неделе. */
+/* Прокрутка сетки в карточке: сейчас — так, чтобы сегодняшняя неделя была
+   в поле зрения. Раньше здесь искался .life-grid-scroll, но прокрутку
+   переименовали в .life-scroll, и функция молча перестала что-либо делать:
+   карточка открывалась на 0-й неделе, хотя живёшь ты на 1341-й. */
 function prepareLifeCard(root) {
-  const scroller = root.querySelector(".life-grid-scroll");
-  if (scroller && scroller.scrollWidth > scroller.clientWidth) scroller.scrollLeft = scroller.scrollWidth;
+  const scroller = root.querySelector(".life-scroll");
+  if (!scroller) return;
+  if (scroller.scrollWidth <= scroller.clientWidth) return;
+  const now = root.querySelector(".life-cell.life-now");
+  if (now && now.offsetLeft) {
+    /* Ставим текущую неделю примерно в середину окна — так видно и то, что
+       перед ней, и немного будущего. */
+    scroller.scrollLeft = Math.max(0, now.offsetLeft - scroller.clientWidth / 2);
+    return;
+  }
+  scroller.scrollLeft = scroller.scrollWidth;
 }
 
 /* Перерисовать карточку, заново повесив обработчики. */

@@ -743,16 +743,28 @@ export function register({ test, eq, ok, boot, sleep }) {
     const ages = [...card.querySelectorAll(".life-age")];
     eq(ages.length, 74, "подписей возраста не по числу лет");
 
-    /* Баг был в том, что у колонки не было отступа под строку номеров
-       недель, и подпись «25» стояла выше 25-й строки. Теперь отступ есть
-       и равен высоте строки номеров — тогда высота строки возраста и
-       высота строки сетки совпадают, и подписи не съезжают. */
+    /* Баг был в том, что колонка возраста стояла выше своих строк. Теперь
+       колонка и сетка — соседи в одной сцене, и у обоих верхний край
+       совпадает с низом строки номеров недель: позиция берётся из одних
+       координат, а не из padding, который легко забыть. */
     const col = card.querySelector(".life-age-col");
     const nums = card.querySelector(".life-week-nums");
-    ok(col && nums, "нет колонки возраста или строки номеров");
-    const colPad = parseFloat(col.style.paddingTop || "0");
-    const numsH = parseFloat(nums.style.height || nums.offsetHeight || "0") || 12;
-    eq(colPad, numsH, "отступ колонки возраста не равен высоте строки номеров");
+    const scene = card.querySelector(".life-scene");
+    ok(col && nums && scene, "нет сцены, колонки возраста или строки номеров");
+    const numH = parseFloat(card.querySelector(".life-graph").style.getPropertyValue("--life-num") || "0") || parseFloat(nums.style.height || "0");
+    eq(parseFloat(col.style.top || "0"), numH, "колонка возраста не начинается под строкой номеров");
+    eq(nums.style.height, numH + "px", "высота строки номеров не совпадает с метрикой");
+    /* Сетка и номера — в одном контейнере, и он сдвинут на левый край
+       сетки: значит своих отступов у них быть не может. */
+    const body = card.querySelector(".life-grid-body");
+    ok(body, "нет контейнера сетки");
+    /* Переменные метрик живут на .life-graph (одна на все режимы), а не на
+       сцене: так их видит и разметка, и обработчик движения. */
+    const graph = card.querySelector(".life-graph");
+    const gv = (k) => parseFloat(graph.style.getPropertyValue(k) || "0");
+    eq(parseFloat(body.style.left || "0"), gv("--life-left") + gv("--life-age"), "сетка сдвинута не на leftPad+ageW");
+    eq(card.querySelector(".life-grid").style.paddingLeft || "", "", "у сетки свой padding-left — координаты разъедутся");
+    eq(card.querySelector(".life-week-nums").style.paddingLeft || "", "", "у номеров недель свой padding-left");
 
     /* Каждая подпись — в своей строке: data-age и текст сходятся,
        подпись «25» на 25-м месте. */
@@ -766,9 +778,16 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(labeled.filter((x) => x.text).length, 15, "подписаны не только кратные пяти");
 
     /* Высота строк одинаковая: иначе подпись «плывёт» относительно клеток. */
+    /* Строка сетки и подпись возраста — обе высотой в шаг (клетка + зазор):
+       тогда строка i начинается ровно на i*pitch и в SVG, и в разметке, и
+       подпись «25» стоит у 25-й строки, а не на полтора пикселя выше. */
     const row = card.querySelector(".life-row");
     eq(row.style.height, ages[0].style.height, "высота строки сетки и подписи возраста разная");
     eq(ages.every((a) => a.style.height === ages[0].style.height), true, "высота подписей возраста разная");
+    const pitchPx = parseFloat(card.querySelector(".life-graph").style.getPropertyValue("--life-pitch") || "0");
+    eq(parseFloat(row.style.height), pitchPx, "высота строки не равна шагу сетки");
+    /* Сцена и SVG одной высоты — иначе низ сетки и кольца расходятся. */
+    eq(scene.style.height, card.querySelector(".life-svg").getAttribute("height") + "px", "сцена и SVG разной высоты");
   });
 
   /* ═══════════ §14. ФОРМА ЭПОХИ ═══════════ */
@@ -873,20 +892,43 @@ export function register({ test, eq, ok, boot, sleep }) {
     const cardCell = parseFloat(w.eval(`document.querySelector("#lifeCard .life-cell").style.width`));
     const fullCell = parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`));
     ok(fullCell > cardCell, `клетка в оверлее не крупнее карточки: ${fullCell} ≤ ${cardCell}`);
-    eq(fullCell, 16, "клетка по умолчанию не 16 px");
+    /* Клетка — не фиксированные 16 px, а максимальная, при которой сцена
+       влезает в окно: в jsdom окно 1024 px, и полная сцена на 16 px в него
+       не помещается. Поэтому проверяем не «ровно 16», а «влезает и
+       не мельче разумного». */
+    const overlayScene = parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-scene").style.width`));
+    ok(overlayScene <= w.innerWidth, `сцена оверлея шире окна: ${overlayScene} > ${w.innerWidth}`);
+    ok(fullCell >= 8, `клетка в оверлее слишком мелкая: ${fullCell}`);
+    /* Потолок влезания: «+» упирается в него и гаснет. */
+    const cap = Number(w.eval("lifeFullCellCap()"));
+    ok(fullCell <= cap, `клетка больше влезающего потолка: ${fullCell} > ${cap}`);
 
     /* Выноски есть даже в «узком» окне — там jsdom вообще без ширины. */
     ok(overlay.querySelectorAll(".life-callout").length > 0, "в развёрнутом режиме нет выносок");
     ok(overlay.querySelectorAll(".life-band").length > 0, "в развёрнутом режиме нет подписей эпох");
 
-    /* Кнопки размера клетки пересчитывают раскладку. */
+    /* Кнопки размера клетки пересчитывают раскладку. Потолок зависит от
+       окна, поэтому проверяем поведение, а не конкретные числа: «−»
+       уменьшает, «+» увеличивает до потолка и дальше упирается. */
+    const cellNow = () => parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`));
+    const before = cellNow();
+    w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
+    await sleep(120);
+    eq(cellNow(), before - 2, "мельче не стало");
     w.eval(`document.querySelector('[data-life-zoom="1"]').click()`);
     await sleep(120);
-    eq(parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`)), 18, "крупнее не стало");
-    w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
-    w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
-    await sleep(120);
-    eq(parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`)), 14, "мельче не стало");
+    eq(cellNow(), before, "крупнее не стало");
+    /* Выше потолка «+» не пускает: сцена остаётся внутри окна. */
+    for (let i = 0; i < 12; i++) w.eval(`document.querySelector('[data-life-zoom="1"]').click()`);
+    await sleep(150);
+    ok(cellNow() <= cap, `зум вылез за потолок: ${cellNow()} > ${cap}`);
+    ok(parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-scene").style.width`)) <= w.innerWidth, "сцена оверлея вылезла за окно");
+    /* Кнопка «+» гаснет на потолке, «−» — на минимуме. */
+    eq(w.eval(`document.querySelector('[data-life-zoom="1"]').disabled`), true, "«+» не гаснет на потолке");
+    for (let i = 0; i < 20; i++) w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
+    await sleep(150);
+    eq(w.eval(`document.querySelector('[data-life-zoom="-1"]').disabled`), true, "«−» не гаснет на минимуме");
+    eq(cellNow(), 4, "мельче 4 px клетка не должна опускаться");
 
     /* Нажатие по кружку вехи показывает текст и оверлей не закрывает. */
     w.eval(`(function(){ window.__toasts = []; window.toast = function (m) { window.__toasts.push(String(m)); }; })()`);
@@ -961,11 +1003,16 @@ export function register({ test, eq, ok, boot, sleep }) {
 
   /* ═══════════ §18. НАВЕДЕНИЕ ═══════════ */
 
-  test("стена: наведение на веху показывает выноску, на эпоху — подсвечивает её недели", async () => {
+  test("стена: наведение на веху показывает линию и кольцо, на эпоху — один слой подсветки", async () => {
     const { w } = await boot();
+    /* jsdom не знает PointerEvent. Событие с нужными полями — этого хватает:
+       обработчик читает только type, target, relatedTarget и координаты. */
+    w.eval(`window.PointerEvent = class PointerEvent extends window.MouseEvent {
+      constructor(type, init) { super(type, Object.assign({ bubbles: true, cancelable: true }, init)); this.pointerType = (init && init.pointerType) || "mouse"; }
+    };`);
     w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
-      { id: "ep-школа", name: "школа", start: "2001-09-01", color: "c1" },
-      { id: "ep-работа", name: "работа", start: "2020-02-01", color: "c6" },
+      { id: "ep-shkola", name: "школа", start: "2001-09-01", color: "c1" },
+      { id: "ep-rabota", name: "работа", start: "2020-02-01", color: "c6" },
     ], at: 3 }, marks: { items: [
       { id: "m1", date: "2021-03-01", text: "первый оффер" },
     ], at: 4 } }; lifeState()`);
@@ -975,54 +1022,78 @@ export function register({ test, eq, ok, boot, sleep }) {
     await sleep(150);
     const card = w.document.getElementById("lifeCard");
 
-    /* Выноски есть всегда, но скрыты: линия и кольцо лежат в SVG без
-       класса life-hover, а CSS держит их прозрачными. */
+    /* Подпись вехи видна всегда; линия и кольцо спрятаны до наведения. */
     const group = card.querySelector("[data-callout]");
     ok(group, "подписи вехи нет в SVG");
     ok(group.querySelector(".life-callout-line"), "у вехи нет линии");
+    ok(group.querySelector(".life-callout-back"), "у линии нет тёмной подложки");
     ok(group.querySelector(".life-callout-ring"), "у вехи нет кольца");
     ok(group.querySelector(".life-callout-hit"), "у подписи нет зоны наведения");
-    eq(card.querySelectorAll(".life-mark-hit").length, 1, "на сетке нет мишени для кружка вехи");
-    eq(card.querySelectorAll(".life-cell.life-hover").length, 0, "что-то подсвечено до наведения");
 
-    /* Наведение на подпись вехи. */
-    w.eval(`document.querySelector("#lifeCard [data-callout]").dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
-    await sleep(80);
+    /* Мишень кружка — сам бейдж на клетке, а не отдельный невидимый круг:
+       бейдж лежит в клетке и ловит мышь вместе с ней. */
+    const badge = card.querySelector(".life-mark[data-mark-id]");
+    ok(badge, "на клетке нет бейджа вехи с data-mark-id");
+    eq(badge.dataset.markId, "m1", "бейдж не знает своей вехи");
+    eq(card.querySelectorAll(".life-mark-hit").length, 0, "осталась старая невидимая мишень");
+
+    /* Ничего не подсвечено до наведения. */
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), null, "до наведения веха уже активна");
+    eq(card.querySelectorAll(".life-band-layer.life-band-layer-on").length, 0, "до наведения эпоха уже подсвечена");
+
+    /* Наведение на подпись вехи: класс на группе, id на графике. */
+    w.eval(`document.querySelector("#lifeCard [data-callout]").dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }))`);
+    await sleep(60);
     ok(card.querySelector(".life-callout.life-hover"), "наведение на подпись не подсветило веху");
-    eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), group.dataset.week, "график не узнал, какая веха активна");
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), "m1", "график не узнал, какая веха активна");
 
-    /* Наведение на мишень у клетки — та же веха. */
-    w.eval(`document.querySelector("#lifeCard .life-mark-hit").dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
-    await sleep(80);
-    ok(card.querySelector(".life-callout.life-hover"), "наведение на клетку не подсветило подпись вехи");
+    /* Наведение на бейдж у клетки — та же веха. */
+    w.eval(`document.querySelector("#lifeCard .life-mark[data-mark-id]").dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }))`);
+    await sleep(60);
+    ok(card.querySelector(".life-callout.life-hover"), "наведение на бейдж не подсветило подпись вехи");
+    ok(card.querySelector(".life-mark.life-hover"), "бейдж под наведением не отмечен");
 
-    /* Наведение на подпись эпохи: горит её цвет, остальные недели гаснут. */
-    w.eval(`document.querySelector('#lifeCard [data-band="ep-школа"] .life-band-name').dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
-    await sleep(80);
-    eq(card.querySelector(".life-graph").getAttribute("data-lit"), "c1", "подсветилась не та эпоха");
-    ok(card.querySelector('[data-band="ep-школа"]').classList.contains("life-band-hover"), "подпись эпохи не выделена");
-    eq(card.querySelectorAll(".life-cell.life-hover").length, 0, "для эпохи красятся клетки по одной, а не одним атрибутом");
+    /* Наведение на подпись эпохи: включается ОДИН слой подсветки, не клетки. */
+    w.eval(`document.querySelector('#lifeCard [data-band="ep-shkola"] .life-band-hit').dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }))`);
+    await sleep(60);
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-band"), "ep-shkola", "подсветилась не та эпоха");
+    ok(card.querySelector('[data-band="ep-shkola"]').classList.contains("life-band-hover"), "подпись эпохи не выделена");
+    const on = card.querySelectorAll(".life-band-layer.life-band-layer-on");
+    eq(on.length, 1, "включился не один слой подсветки");
+    eq(on[0].dataset.bandLayer, "ep-shkola", "включился слой чужой эпохи");
     eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), null, "подсветка вехи не снялась");
+    eq(card.querySelectorAll(".life-cell.life-hover").length, 0, "для эпохи красятся клетки по одной");
 
-    /* Наведение на клетку эпохи тоже её подсвечивает. */
-    w.eval(`document.querySelector('#lifeCard [data-ep="ep-работа"]').dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
-    await sleep(80);
-    eq(card.querySelector(".life-graph").getAttribute("data-lit"), "c6", "клетка эпохи не подсветила свою эпоху");
+    /* Слой эпохи — путь-лесенка с evenodd: внешний прямоугольник минус
+       контур эпохи. Значит заливка не закрашивает саму эпоху. */
+    const layer = card.querySelector('[data-band-layer="ep-shkola"]');
+    const shade = layer.querySelector(".life-band-shade");
+    eq(shade.getAttribute("fill-rule"), "evenodd", "затемнение без evenodd закрасит саму эпоху");
+    const d = shade.getAttribute("d");
+    ok(d.split("M").length - 1 >= 2, "в затемнении нет контура эпохи (только прямоугольник)");
+    ok(layer.querySelector(".life-band-outline"), "у эпохи нет контура");
 
-    /* Уход с графика всё снимает. */
-    w.eval(`document.querySelector("#lifeCard .life-graph").dispatchEvent(new window.MouseEvent("mouseleave", { bubbles: true }))`);
-    await sleep(80);
-    eq(card.querySelector(".life-graph").getAttribute("data-lit"), null, "подсветка эпохи осталась после ухода");
+    /* Над сеткой не осталось filter: подсветка не перерисовывает клетки. */
+    const css = w.eval(`[...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch (e) { return []; } }).map((r) => r.cssText).join("\\n")`);
+    const lifeRules = css.split("\n").filter((r) => /life-(cell|grid|graph|band)/.test(r));
+    eq(lifeRules.filter((r) => /filter\s*:/.test(r)).length, 0, "на клетках или слоях остался filter");
+    eq(lifeRules.filter((r) => /box-shadow/.test(r) && /life-cell/.test(r)).length, 0, "на клетках остался box-shadow при наведении");
+
+    /* Уход с графика снимает всё. */
+    w.eval(`document.querySelector("#lifeCard .life-graph").dispatchEvent(new window.PointerEvent("pointerleave", { bubbles: true }))`);
+    await sleep(60);
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-band"), null, "подсветка эпохи осталась после ухода");
     eq(card.querySelectorAll(".life-band-hover").length, 0, "подпись эпохи осталась выделенной");
+    eq(card.querySelectorAll(".life-callout.life-hover").length, 0, "веха осталась активной");
 
-    /* Подсветка не тормозит: наведение не трогает тысячи клеток. */
+    /* Движение по сетке не тормозит: 60 движений не трогают клетки. */
     const ms = w.eval(`(function(){
-      const cells = document.querySelectorAll('#lifeCard [data-ep="ep-школа"]');
+      const body = document.querySelector("#lifeCard .life-grid-body");
       const t0 = performance.now();
-      for (let i = 0; i < 30; i++) cells[i % cells.length].dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+      for (let i = 0; i < 60; i++) body.dispatchEvent(new window.PointerEvent("pointermove", { bubbles: true, clientX: 200 + i, clientY: 60 }));
       return performance.now() - t0;
     })()`);
-    ok(ms < 900, `наведение слишком медленное: ${Math.round(ms)} мс на 30 движений`);
+    ok(ms < 900, `движение по сетке слишком медленное: ${Math.round(ms)} мс на 60 движений`);
 
     /* Узкий режим: выносок нет вовсе — там список под сеткой. */
     const narrow = w.eval(`lifeGraphHTML({ mode: "narrow", cell: 6, today: "2026-12-05" })`);
@@ -1031,35 +1102,134 @@ export function register({ test, eq, ok, boot, sleep }) {
 
   /* ═══════════ §19. ГЕОМЕТРИЯ ОСЕЙ ═══════════ */
 
-  test("стена: возраст стоит вплотную к сетке, выноски левее, кольцо в центре клетки", async () => {
+  test("стена: возраст вплотную к сетке, SVG и сетка в одной сцене, кольцо в центре клетки", async () => {
     const { w } = await boot();
-    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 0 },
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [] }, 
       marks: { items: [{ id: "m1", date: "2021-03-01", text: "оффер" }], at: 4 } }; lifeState()`);
     const html = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
     const leftPad = Number(/--life-left:(\d+)px/.exec(html)[1]);
+    const ageW = Number(/--life-age:(\d+)px/.exec(html)[1]);
+    const cell = 12;
+    const pitch = cell + 2;
 
-    /* Колонка возраста — внутри отступа зоны выносок, то есть вплотную
-       к сетке, а не за 170 px от неё. */
-    const wrapPad = Number(/life-grid-wrap" style="padding-left:(\d+)px/.exec(html)[1]);
-    eq(wrapPad, leftPad, "выноски не сдвинуты левее колонки возраста");
-    ok(/life-week-nums" style="gap:\d+px;padding-left:24px"/.test(html), "номера недель не выровнены с клетками");
-    ok(/life-grid" style="gap:\d+px;padding-left:24px/.test(html), "сетка не выровнена с номерами недель");
+    /* Одна сцена: SVG и сетка — соседи внутри .life-scene, а не в разных
+       контейнерах со своими отступами. Отсюда и берётся совпадение
+       координат. */
+    const scene = /<div class="life-scene"[^>]*style="width:(\d+)px;height:(\d+)px"/.exec(html);
+    ok(scene, "нет сцены с явной шириной и высотой");
+    const sceneW = Number(scene[1]);
+    ok(/life-scene[^]*?<svg class="life-svg" width="(\d+)"/.test(html), "SVG не в сцене");
+    ok(/life-scene[^]*?life-grid-body/.test(html), "сетка не в сцене");
+    eq(Number(/<svg class="life-svg" width="(\d+)"/.exec(html)[1]), sceneW, "SVG уже сцены — часть графика обрежется");
 
-    /* Кольцо вехи — ровно в центре своей клетки: X = отступ + возраст +
-       колонка × шаг + половина клетки. */
+    /* Своих отступов у сетки и номеров нет: сдвиг задан один раз. */
+    eq(/life-grid"[^>]*padding-left/.test(html), false, "у сетки свой padding-left");
+    eq(/life-week-nums"[^>]*padding-left/.test(html), false, "у номеров недель свой padding-left");
+    eq(/life-grid-wrap/.test(html), false, "осталась старая обёртка life-grid-wrap");
+
+    /* Возраст — сразу левее сетки: его левый край = leftPad, ширина 24,
+       значит сетка начинается ровно на leftPad+24. */
+    const ageCol = /class="life-age-col" style="left:(\d+)px;top:(-?\d+)px;width:(\d+)px/.exec(html);
+    ok(ageCol, "колонка возраста не позиционирована явно");
+    eq(Number(ageCol[1]), leftPad, "возраст не сразу после зоны выносок");
+    eq(Number(ageCol[3]), ageW, "ширина колонки возраста не из метрик");
+    eq(Number(ageCol[2]), 12, "возраст не начинается под строкой номеров");
+    const body = /class="life-grid-body" style="left:(\d+)px;top:0"/.exec(html);
+    ok(body, "сетка не позиционирована");
+    eq(Number(body[1]), leftPad + ageW, "сетка не начинается ровно после колонки возраста");
+    eq(Number(body[1]), leftPad + ageW, "между возрастом и сеткой дырка");
+
+    /* Кольцо вехи — ровно в центре клетки. */
     const svg = html.slice(html.indexOf("<svg"), html.indexOf("</svg>"));
     const ring = /<circle class="life-callout-ring" cx="([\d.]+)" cy="([\d.]+)"/.exec(svg);
     ok(ring, "кольца нет");
     const week = w.eval(`markWeekIndex("2021-03-01", "1995-06-15")`);
-    const cell = 12;
-    const pitch = cell + 2;
-    const expectX = leftPad + 24 + (week % 52) * pitch + cell / 2;
+    const expectX = leftPad + ageW + (week % 52) * pitch + cell / 2;
     const expectY = 12 + Math.floor(week / 52) * pitch + cell / 2;
     eq(Number(ring[1]), expectX, "кольцо не по центру недели по X");
     eq(Number(ring[2]), expectY, "кольцо не по центру недели по Y");
-    /* Кольцо крупнее клетки — как в «Жизни в неделях». */
-    const r = Number(/r="([\d.]+)" fill="none"/.exec(svg)[1]);
+    const r = Number(/class="life-callout-ring"[^>]*r="([\d.]+)"/.exec(svg)[1]);
     ok(r * 2 > cell, `кольцо меньше клетки: ${r}`);
+
+    /* Подписи эпох — справа от сетки, но внутри ширины сцены. */
+    eq(sceneW, leftPad + ageW + 52 * pitch - 2 + 120 + 4, "ширина сцены не сходится с метриками");
+  });
+
+  /* ═══════════ §20. СЛОИ: НАВЕДЕНИЕ НЕ ПРЯЧЕТСЯ ПОД СЕТКОЙ ═══════════ */
+
+  test("стена: линии и кольца лежат над клетками, мишени не под сеткой", async () => {
+    const { w } = await boot();
+    const css = readCss("styles.css");
+    /* Раскладка через z-index: svg выше клеток, клетки — обычные блоки. */
+    const svgRule = /\.life-svg\s*\{[^}]*\}/.exec(css);
+    ok(svgRule, "нет правила для .life-svg");
+    const z = Number(/z-index:\s*(\d+)/.exec(svgRule[0])[1]);
+    ok(z >= 2, `SVG не поверх сетки: z-index ${z}`);
+    ok(/pointer-events:\s*none/.test(svgRule[0]), "SVG ловит мышь и блокирует мишени");
+    /* Слой эпохи анимируется только прозрачностью: никаких filter. */
+    const layerRule = /\.life-band-layer\s*\{[^}]*\}/.exec(css);
+    ok(layerRule, "нет правила .life-band-layer");
+    eq(/filter/.test(layerRule[0]), false, "у слоя подсветки есть filter");
+    ok(/opacity:\s*0/.test(layerRule[0]), "слой подсветки виден без наведения");
+
+    /* Цвет вехи — одна подстановка: --mk: var(--life-c5), а не var(--life-var(...)). */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [] },
+      marks: { items: [{ id: "m1", date: "2021-03-01", text: "оффер" }], at: 4 } }; lifeState()`);
+    const html = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    ok(!/var\(--life-var\(/.test(html), "цвет вехи подставлен дважды — он не отрисуется");
+    const mk = /--mk: var\((--life-[a-z0-9]+)\)/.exec(html);
+    ok(mk, "у вехи нет цвета палитры");
+
+    /* Бейдж вехи — цель наведения и лежит внутри клетки. */
+    ok(/<i class="life-cell[^"]*"[^>]*><span class="life-mark" data-mark-week="\d+" data-mark-id="m1"/.test(html), "бейдж вехи не внутри клетки");
+    /* Никаких невидимых кругов-мишеней в клетках не осталось. */
+    eq(/life-mark-hit/.test(html), false, "вернулась невидимая мишень life-mark-hit");
+  });
+
+  /* ═══════════ §21. ОДНА ФУНКЦИЯ РАЗМЕРА КЛЕТКИ ═══════════ */
+
+  test("стена: размер клетки считается одной функцией, а не копиями чисел", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [] }, marks: { items: [] } }; lifeState()`);
+    /* Метрики — единственный источник: ширина сцены складывается из них. */
+    const m = JSON.parse(w.eval(`JSON.stringify(lifeMetrics({ mode: "card", cell: 12 }))`));
+    eq(m.width, m.leftPad + m.ageW + m.gridW + m.rightPad + 4, "ширина сцены не из метрик");
+    eq(m.gridX, m.leftPad + m.ageW, "левый край сетки не из метрик");
+
+    /* Клетка карточки подбирается так, чтобы сцена влезла в её ширину: если
+       бы в карточке считали по старым числам (без возраста и зон), сцена
+       вылезала бы за край. Проверяем на нескольких ширинах. */
+    const widths = [760, 820, 900, 1024, 1280];
+    widths.forEach((pw) => {
+      const lay = JSON.parse(w.eval(`JSON.stringify(lifeCardLayout({ clientWidth: ${pw} }))`));
+      if (lay.mode !== "card") return;
+      const mm = JSON.parse(w.eval(`JSON.stringify(lifeMetrics({ mode: "card", cell: ${lay.cell} }))`));
+      ok(mm.width <= pw - 36 + 2, `при ${pw} px сцена ${mm.width} не влезает в карточку`);
+      ok(lay.cell >= 4, `при ${pw} px клетка мельче 4: ${lay.cell}`);
+    });
+
+    /* Узкий режим: сцена без выносок и возраста — только сетка. */
+    const n = JSON.parse(w.eval(`JSON.stringify(lifeMetrics({ mode: "narrow", cell: 8 }))`));
+    eq(n.leftPad, 0, "в узком режиме остались выноски");
+    eq(n.ageW, 0, "в узком режиме остался возраст");
+    eq(n.rightPad, 0, "в узком режиме остались подписи эпох");
+
+    /* Номер недели по координатам: зазор относится к ближайшей клетке,
+       поэтому центр клетки и её правый край дают один и тот же номер. */
+    const at = (x, y) => w.eval(`lifeWeekAtPoint(${x}, ${y}, { cell: 12, gap: 2, pitch: 14, gridX: 0 }, 3848)`);
+    eq(at(6, 6), 0, "центр первой клетки не нулевая неделя");
+    eq(at(11, 6), 0, "правая половина клетки уехала в соседнюю");
+    eq(at(15, 6), 1, "зазор не относится к ближайшей клетке");
+    eq(at(6, 20), 52, "вторая строка не начинается с 52-й недели");
+    eq(at(-4, 6), null, "левее сетки номер всё равно считается");
+    eq(at(6, -3), null, "выше сетки номер всё равно считается");
+
+    /* Эпоха по номеру недели: полуинтервал [from, to). */
+    w.eval(`window.__bands = [{ id: "a", from: 324, to: 1290 }, { id: "b", from: 1290, to: 1700 }]`);
+    eq(w.eval(`lifeBandAtWeek(window.__bands, 324).id`), "a", "первая неделя эпохи не в ней");
+    eq(w.eval(`lifeBandAtWeek(window.__bands, 1289).id`), "a", "последняя неделя эпохи выпала");
+    eq(w.eval(`lifeBandAtWeek(window.__bands, 1290).id`), "b", "неделя начала следующей эпохи ушла в предыдущую");
+    eq(w.eval(`lifeBandAtWeek(window.__bands, 5000)`), null, "за пределами эпох что-то нашлось");
   });
 
 }
