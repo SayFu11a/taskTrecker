@@ -2605,6 +2605,86 @@ input::placeholder { color: #626880; }
 
 /* ─────────── недели жизни ─────────── */
 
+/* Карточка шире прочих: в ней сетка на 52 недели и выноски по бокам.
+   На широком экране это две колонки профиля, на узком — одна на всю
+   ширину: иначе выноски некуда ставить. */
+.life-card { grid-column: span 2; }
+
+.life-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+.life-expand { font-size: 12px; white-space: nowrap; }
+
+/* Поле «Горизонт, лет». */
+.life-form-years { align-items: center; gap: 8px; }
+.life-form-years input { width: 84px; max-width: 84px; }
+.life-years-label { font-size: 13px; color: var(--muted, #8b93a7); }
+
+/* График: SVG лежит поверх своей зоны, но не перехватывает клики по
+   клеткам — они нужны для нажатия на веху и сворачивания. */
+/* Слой сетки: SVG лежит поверх той же зоны, что и клетки, и ездит вместе
+   с ними при прокрутке. width: max-content — чтобы слой был ровно по
+   содержимому, а не по ширине скроллера. */
+.life-grid-layer { position: relative; width: max-content; min-width: 100%; }
+.life-graph { position: relative; }
+.life-graph .life-svg { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; z-index: 1; }
+.life-graph .life-week-nums, .life-graph .life-grid { position: relative; z-index: 2; }
+.life-graph .life-cell { position: relative; }
+.life-callout-text { font-size: 10.5px; fill: var(--text, #e6e8ee); }
+.life-band-name { font-size: 11px; fill: var(--mk, #9aa3b8); }
+
+.life-plot { margin-top: 6px; }
+
+/* Телефонный список вех под сеткой. */
+.life-mark-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.life-mark-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+.life-mark-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+  font-size: 10px; font-weight: 700; color: #0b0d12; background: var(--mk, #e0b33c);
+}
+
+/* Веха на сетке: цвет кольца — по вехе, как у линии выноски. */
+.life-mark { background: var(--mk, #fff); }
+.life-mark-num { background: var(--mk, #e0b33c); color: #0b0d12; font-style: normal; }
+
+.life-dot { background: var(--mk, #fff); }
+
+/* ── полный экран ── */
+.life-overlay { position: fixed; inset: 0; z-index: 90; display: flex; }
+.life-overlay-backdrop { position: absolute; inset: 0; background: rgba(4, 6, 11, 0.82); backdrop-filter: blur(2px); }
+.life-overlay-panel {
+  position: relative; margin: auto;
+  display: flex; flex-direction: column;
+  width: calc(100vw - 24px); height: calc(100vh - 24px);
+  background: var(--bg, #0b0d12);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(16px + env(safe-area-inset-left, 0px));
+  padding-right: calc(16px + env(safe-area-inset-right, 0px));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+.life-overlay-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.life-overlay-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.life-overlay-tools { display: flex; align-items: center; gap: 8px; }
+.life-overlay-tools .acc-btn { width: 34px; height: 34px; padding: 0; }
+.life-overlay-tools .acc-btn:disabled { opacity: 0.4; cursor: default; }
+.life-overlay-close { font-size: 18px; line-height: 1; padding: 6px 8px; }
+.life-overlay-hint { display: none; margin: 6px 0 0; }
+.life-overlay-body { flex: 1 1 auto; overflow: auto; margin-top: 10px; -webkit-overflow-scrolling: touch; }
+.life-graph-full .life-grid-scroll { overflow: visible; }
+.life-graph-full .life-grid-wrap { display: flex; }
+.life-graph-full .life-age-col { position: sticky; }
+
+@media (orientation: portrait) and (max-width: 820px) {
+  .life-overlay-hint { display: block; }
+}
+
+/* Узкая карточка: одна колонка профиля, выносок нет. */
+@media (max-width: 900px) {
+  .life-card { grid-column: auto; }
+}
+
 .life-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
 .life-form input { max-width: 180px; }
 
@@ -2623,27 +2703,28 @@ input::placeholder { color: #626880; }
   z-index: 2;
 }
 
+/* Подпись возраста: высота и отступ приходят из разметки (там известен
+   размер клетки), здесь — только выравнивание. Отступ под строку номеров
+   недель задаётся padding-top у всей колонки: раньше его не было, и
+   подписи стояли выше своих строк. */
 .life-age {
   display: block;
-  height: 4px;
-  line-height: 4px;
-  font-size: 9px;
   font-weight: 600;
   color: var(--muted, #8b93a7);
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .life-grid-scroll { overflow-x: auto; padding-bottom: 4px; }
 
-.life-week-nums { display: flex; gap: 2px; margin-bottom: 3px; }
+.life-week-nums { display: flex; }
 
 .life-wnum-pad { flex: 0 0 0; }
 
 .life-wnum {
-  flex: 0 0 4px;
-  width: 4px;
-  font-size: 8px;
-  line-height: 1;
+  flex: 0 0 auto;
+  line-height: 12px;
+  height: 12px;
   color: var(--muted, #8b93a7);
   overflow: visible;
   white-space: nowrap;
@@ -2657,8 +2738,6 @@ input::placeholder { color: #626880; }
 
 .life-cell {
   flex: 0 0 auto;
-  width: 4px;
-  height: 4px;
   border-radius: 1px;
   background: rgba(255, 255, 255, 0.09);
 }
@@ -2741,8 +2820,5 @@ input::placeholder { color: #626880; }
   .wall-cell { width: 10px; height: 10px; }
   .wall-month { flex-basis: 10px; width: 10px; }
   .wall-week { flex-basis: 10px; }
-  .life-cell { width: 3px; height: 3px; }
-  .life-wnum { flex-basis: 3px; width: 3px; }
-  .life-age-col { flex-basis: 22px; }
-  .life-age { font-size: 8px; }
+  .life-card { padding: 14px; }
 }

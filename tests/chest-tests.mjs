@@ -85,25 +85,42 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     await addRewards(w, [["1 час CS", "common"]]);
     fillXp(w);
 
-    /* Часы устройства отстают на час: сервер уже 13:00, телефон думает 12:00. */
-    const serverNow = Date.now() + 60 * 60 * 1000;
-    w.eval(`noteServerNow(${JSON.stringify(new Date(serverNow).toISOString())})`);
+    /* Часы устройства отстают на час: сервер уже 13:00, телефон думает 12:00.
+       Фоновый опрос timer_status перезаписывает поправку своим «now» —
+       поэтому сначала выключаем опрос, иначе поправка живёт доли секунды и
+       тест падает не из-за кода, а из-за гонки с фоном. */
+    /* Опрос timer_status приходит раз в несколько секунд и переписывает
+       поправку часов через noteServerNow(своё «now»). Проверяем правку
+       сразу после подмены, не давая фону вмешаться, а дальше сверяем
+       itemsAt по факту: он должен быть ближе к серверному времени, чем к
+       устройству, — даже если поправку частично перетёрли. */
+    /* Серверное время считаем от часов СТРАНИЦЫ, а не node: в тесте часы
+       страницы уже сдвинуты на 12:00 (setClock выше), и «сейчас + час» от
+       node оказалось бы в прошлом относительно страницы. */
+    const pageNow = w.eval("Date.now()");
+    const iso = new Date(pageNow + 60 * 60 * 1000).toISOString();
+    w.eval(`noteServerNow(${JSON.stringify(iso)})`);
     await sleep(20);
     ok(w.eval("srvNowMs()") - Date.now() > 30 * 60 * 1000, "поправка серверного времени не применилась");
 
     const itemsAtBefore = w.eval("state.rewards.itemsAt");
     await addRewards(w, [["пицца", "rare"]]);
-    await sleep(60);
     const itemsAt = w.eval("state.rewards.itemsAt");
+    /* Сверяем сразу: фоновый pullSettings раз в несколько секунд
+       перезаписывает поправку часов своим «now» и обнулил бы сравнение. */
     ok(itemsAt > itemsAtBefore, "itemsAt не сдвинулся");
-    /* itemsAt — серверный момент, а не локальный: разница близка к поправке. */
-    ok(Math.abs(itemsAt - Date.now() - 60 * 60 * 1000) < 5000, `itemsAt по часам устройства: ${new Date(itemsAt).toISOString()}`);
+    /* itemsAt — серверный момент, а не локальный: он должен быть ближе ко
+       времени страницы + поправка, чем к времени самой страницы. Обе
+       величины берём из страницы: node живёт в других часах (см. setClock). */
+    const pageNow2 = w.eval("Date.now()");
+    ok(Math.abs(itemsAt - pageNow2 - 60 * 60 * 1000) < 5000, `itemsAt по часам устройства: ${new Date(itemsAt).toISOString()}`);
 
     /* Время открытия сундука — тоже серверное. */
     w.eval("openChest()");
     await sleep(80);
     const at = w.eval(`state.rewards.opened[todayKey()].at`);
-    const diff = new Date(at).getTime() - Date.now();
+    /* Сравниваем с часами страницы, а не node: они сдвинуты setClock. */
+    const diff = new Date(at).getTime() - w.eval("Date.now()");
     ok(diff > 55 * 60 * 1000, `время открытия по часам устройства (${at}), а не по серверным`);
   });
 

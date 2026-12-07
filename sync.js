@@ -772,7 +772,34 @@ function mergeLife(local, remote) {
   const epochs = mergePart("epochs", epochOk);
   const marks = mergePart("marks", markOk);
 
-  return { merged: { ...birthRec, epochs, marks }, localWon };
+  /* ── горизонт жизни ──
+     Своё поле и своя метка времени (yearsAt): «74 года» и «дата рождения» —
+     разные решения, и правка одного не должна перебивать свежее другое.
+     Диапазон тот же, что у поля в карточке; мусор за горизонт не считаем. */
+  const horizon = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && Number.isInteger(n) && n >= 60 && n <= 100 ? n : 0;
+  };
+  const yaA = time(a.yearsAt);
+  const yb = time(b.yearsAt);
+  const hA = horizon(a.years);
+  const hB = horizon(b.years);
+  let horizonRec;
+  if (hA && !hB) {
+    horizonRec = { years: hA, yearsAt: yaA };
+    localWon = true;
+  } else if (hB && !hA) {
+    horizonRec = { years: hB, yearsAt: yb };
+  } else if (!hA && !hB) {
+    horizonRec = { yearsAt: Math.max(yaA, yb) };
+  } else if (yb > yaA) {
+    horizonRec = { years: hB, yearsAt: yb };
+  } else {
+    horizonRec = { years: hA, yearsAt: yaA };
+    localWon = true;
+  }
+
+  return { merged: { ...birthRec, ...horizonRec, epochs, marks }, localWon };
 }
 
 /* Настройки — отдельная строка. Отправляем, только если они реально

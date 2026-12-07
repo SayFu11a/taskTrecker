@@ -3,7 +3,13 @@
 
    Гоняют настоящий код (index.html + app.js + levels.js + wall.js в jsdom). */
 
+import { readFileSync } from "node:fs";
+
 export function register({ test, eq, ok, boot, sleep }) {
+  /* styles.css нужен в §17: проверить, что карточка правда занимает две
+     колонки. Обвязка отдаёт read только части наборов, поэтому читаем
+     сами — от того же корня, что и harness. */
+  const readCss = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
   /* Подложить XP в конкретный день. XP не пишем напрямую (его считает
      levels.js) — даём минуты, а счётчик XP потом берём из byDay. */
   const seedMinutes = (w, key, minutes) => {
@@ -102,10 +108,12 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(w.eval(`lifeWeeksLived("2026-08-04", "2026-08-03")`), 0, "дата рождения в будущем");
     eq(w.eval(`lifeWeeksLived("", "2026-08-03")`), 0, "без даты");
     eq(w.eval(`lifeWeeksLived("2026-02-30", "2026-08-03")`), 0, "несуществующая дата");
-    /* Верхняя граница — 90 × 52. */
-    eq(w.eval(`lifeWeeksLived("1900-01-01", "2026-08-03")`), 90 * 52, "счёт не ограничен 90 годами");
+    /* Верхняя граница — горизонт из настроек: по умолчанию 74 × 52. */
+    eq(w.eval(`lifeWeeksLived("1900-01-01", "2026-08-03")`), 74 * 52, "счёт не ограничен горизонтом");
+    /* Горизонт можно передать явно — им пользуются и сетка, и счётчики. */
+    eq(w.eval(`lifeWeeksLived("1900-01-01", "2026-08-03", 90)`), 90 * 52, "явный горизонт не учтён");
 
-    /* Календарь: 90 строк по 52 клетки, прожитые закрашены, текущая одна. */
+    /* Календарь: 74 строки по 52 клетки, прожитые закрашены, текущая одна. */
     w.eval("switchTab('profile')");
     await sleep(150);
     w.eval("renderLife()");
@@ -123,13 +131,13 @@ export function register({ test, eq, ok, boot, sleep }) {
 
     const grid = w.eval(`JSON.stringify(lifeGrid(${JSON.stringify(born)}, todayKey()))`);
     const parsed = JSON.parse(grid);
-    eq(parsed.total, 90 * 52, "всего недель");
-    eq(parsed.years.length, 90, "не 90 лет");
+    eq(parsed.total, 74 * 52, "всего недель");
+    eq(parsed.years.length, 74, "не 74 года");
     eq(parsed.years[0].length, 52, "в году не 52 недели");
     ok(parsed.lived > 1500, `прожито подозрительно мало: ${parsed.lived}`);
 
     const card2 = w.document.getElementById("lifeCard");
-    eq(card2.querySelectorAll(".life-row").length, 90, "строк не 90");
+    eq(card2.querySelectorAll(".life-row").length, 74, "строк не 74");
     eq(card2.querySelectorAll(".life-lived").length, parsed.lived, "закрашено не столько, сколько прожито");
     eq(card2.querySelectorAll(".life-now").length, 1, "текущая неделя не одна");
     ok(card2.textContent.includes(`Прожито недель: ${parsed.lived}`), "нет счётчика недель");
@@ -194,7 +202,7 @@ export function register({ test, eq, ok, boot, sleep }) {
     const card = w.document.getElementById("lifeCard");
     const cells = JSON.parse(w.eval(`JSON.stringify(lifeGrid("1995-06-15", todayKey()).years.flat().map((c) => ({ key: c.key, epoch: c.epoch, future: c.future })))`));
     const colored = cells.filter((c) => c.epoch);
-    ok(colored.length > 4000, `покрашено слишком мало недель: ${colored.length}`);
+    ok(colored.length > 3000, `покрашено слишком мало недель: ${colored.length}`);
 
     /* Каждая клетка покрашена ровно по своему началу недели. Ожидание
        считаем одним вызовом, а не 4680 раз — иначе тест ползёт. */
@@ -210,8 +218,12 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(at("2013-09-05"), "c3", "первая неделя универа покрашена не в её цвет");
 
     ok(card.querySelectorAll(".life-ep-future").length > 0, "нет бледных клеток будущего");
+    /* В легенде — эпохи, у которых на сетке есть недели. Эпоха, начавшаяся
+       уже после сегодняшнего дня, недель не имеет и подписи не получает:
+       иначе легенда обещала бы цвет, которого на графике нет. */
     const legend = [...card.querySelectorAll(".life-legend-item")].map((x) => x.textContent.trim());
-    ok(legend.includes("школа") && legend.includes("планы"), `легенда неполная: ${legend.join(", ")}`);
+    ok(legend.includes("школа") && legend.includes("универ"), `легенда неполная: ${legend.join(", ")}`);
+    ok(!legend.includes("планы"), "в легенде эпоха без единой недели на сетке");
 
     /* Эпоха без названия или с неверной датой не добавляется. */
     eq(w.eval(`addEpoch("", "2020-01-01", "c1")`), null, "эпоха без названия");
@@ -385,7 +397,7 @@ export function register({ test, eq, ok, boot, sleep }) {
     w.eval("renderLife()");
     await sleep(120);
     const card = w.document.getElementById("lifeCard");
-    eq(card.querySelectorAll(".life-row").length, 90, "сетка без эпох не рисуется");
+    eq(card.querySelectorAll(".life-row").length, 74, "сетка без эпох не рисуется");
     ok(!card.querySelector(".life-legend"), "легенда эпох без эпох");
     ok(card.querySelector("[data-epoch-add]") && card.querySelector("[data-mark-add]"), "нет форм эпох и вех");
 
@@ -467,4 +479,472 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(server.S.settings.gym["1"].mon, true, "тренировки не доехали без колонки life");
     eq(w.eval("lastAuthError") || "", "", "пользователю показали ошибку из-за колонки life");
   });
+
+  /* ═══════════ §10. РАСКЛАДКА ВЫНОСОК ═══════════ */
+
+  test("стена: calloutLayout — подписи не налезают, зазор 6 px, выноски к своим неделям", async () => {
+    const { w } = await boot();
+    const rows = w.eval("JSON.stringify(Array.from({ length: 74 }, (_, y) => y * 18))");
+    const layout = (items, cell = 16, opts = {}) =>
+      JSON.parse(w.eval(`JSON.stringify(calloutLayout(${JSON.stringify(items)}, ${cell}, ${rows}, ${JSON.stringify(opts)}))`));
+    const overlap = (a, b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+    const pairs = (list) => {
+      let n = 0;
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (overlap(list[i], list[j])) n++;
+      return n;
+    };
+
+    /* Три вехи на соседних неделях — все попадают в одну строку и обязаны
+       разъехаться вниз, а не лечь друг на друга. */
+    const near = layout([
+      { id: "a", week: 1341, text: "первый оффер и переезд в другой город" },
+      { id: "b", week: 1341, text: "вторая веха в тот же день" },
+      { id: "c", week: 1342, text: "третья веха" },
+    ]);
+    eq(near.length, 3, "потерялись подписи");
+    eq(pairs(near), 0, "подписи налезают друг на друга");
+    for (let i = 1; i < near.length; i++) {
+      const gap = near[i].y - (near[i - 1].y + near[i - 1].h);
+      ok(gap >= 6 - 1e-6, `зазор меньше 6 px: ${gap}`);
+    }
+    /* Подписи идут сверху вниз в порядке недель. */
+    eq(near.map((p) => p.week).slice().sort((a, b) => a - b), near.map((p) => p.week), "порядок подписей не по неделям");
+
+    /* Выноска заканчивается на клетке своей недели: X = центр недели,
+       Y = центр строки. */
+    const row = Math.floor(1341 / 52);
+    const inRow = near.find((p) => p.week === 1341);
+    eq(inRow.cy, row * 18 + 8, "выноска не по центру своей строки");
+    eq(inRow.cx, (1341 % 52) * 18 + 8, "выноска не по центру своей недели");
+    /* Со сдвигом сетки (gridX) линия идёт вправо, к клетке, а не влево
+       за край — иначе выноска уезжала под ось возраста. */
+    const shifted = layout([{ id: "s", week: 1341, text: "со сдвигом" }], 16, { gridX: 200 });
+    eq(shifted[0].cx, 200 + (1341 % 52) * 18 + 8, "сдвиг сетки не учтён в X клетки");
+    ok(shifted[0].line.x2 > shifted[0].line.x1, "линия ушла влево от подписи");
+    eq(inRow.line.x1, inRow.x + inRow.w, "линия начинается не у подписи");
+    eq(inRow.line.y1, inRow.y + inRow.h / 2, "линия начинается не по центру подписи");
+    ok(inRow.line.x2 > inRow.line.x1, "линия идёт не к сетке");
+    ok(inRow.ring >= 2, "кольцо меньше допустимого");
+
+    /* Много вех в одном году: каждая следующая ниже предыдущей, наложений нет. */
+    const many = layout(
+      Array.from({ length: 12 }, (_, i) => ({ id: "m" + i, week: 520 + i, text: "событие номер " + i }))
+    );
+    eq(many.length, 12, "потерялись подписи среди многих");
+    eq(pairs(many), 0, "подписи налезают при большом количестве");
+    /* Выноски не проходят сквозь чужие подписи. */
+    const crosses = (l, p) => w.eval(
+      `segsCross(${JSON.stringify(l)}, {x1:${p.x},y1:${p.y},x2:${p.x + p.w},y2:${p.y}}) || ` +
+        `segsCross(${JSON.stringify(l)}, {x1:${p.x + p.w},y1:${p.y},x2:${p.x + p.w},y2:${p.y + p.h}}) || ` +
+        `segsCross(${JSON.stringify(l)}, {x1:${p.x + p.w},y1:${p.y + p.h},x2:${p.x},y2:${p.y + p.h}}) || ` +
+        `segsCross(${JSON.stringify(l)}, {x1:${p.x},y1:${p.y + p.h},x2:${p.x},y2:${p.y}})`
+    );
+    let through = 0;
+    many.forEach((p) => many.forEach((q) => { if (p !== q && crosses(p.line, q)) through++; }));
+    eq(through, 0, `выноски проходят сквозь подписи: ${through}`);
+
+    /* Кольцо вехи стоит ровно в центре своей клетки: иначе выноска
+       «указывает» не туда, и это не видно в тестах раскладки. */
+    const ringGeo = JSON.parse(w.eval(`(function(){
+      const cell = 12, gap = 2, pitch = cell + gap, leftPad = 194, numH = 12;
+      const week = markWeekIndex("2021-03-01", "1995-06-15");
+      const layout = calloutLayout([{ id: "g", week, text: "оффер" }], cell,
+        Array.from({ length: 74 }, (_, y) => numH + y * pitch), { xRight: 170, width: 170, gridX: leftPad });
+      return JSON.stringify({ ring: layout[0], cell: { x: leftPad + (week % 52) * pitch, y: numH + Math.floor(week / 52) * pitch } });
+    })()`));
+    eq(ringGeo.ring.cx, ringGeo.cell.x + 6, "кольцо не по центру клетки по X");
+    eq(ringGeo.ring.cy, ringGeo.cell.y + 6, "кольцо не по центру клетки по Y");
+
+    /* Выноска в конце SVG доходит до клетки сетки, а не до оси возраста:
+       gridX передаётся из отрисовки. */
+    /* Вехи должны быть в состоянии: без них в SVG нет выносок. */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 0 }, marks: { items: [
+      { id: "m1", date: "2021-03-01", text: "первый оффер" },
+      { id: "m2", date: "2015-06-01", text: "стажировка" },
+    ], at: 4 } }; lifeState()`);
+    const realHtml = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    const shiftMatch = /--life-left:(\d+)px/.exec(realHtml);
+    ok(shiftMatch && Number(shiftMatch[1]) > 0, "в карточке нет левой зоны под выноски");
+    const svgPart = realHtml.slice(realHtml.indexOf("<svg"), realHtml.indexOf("</svg>"));
+    const lines = [...svgPart.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+    ok(lines.length > 0, "в SVG нет ни одной линии");
+    /* Линии выносок (тонкие, 1.2) идут слева направо: от подписи к сетке. */
+    const thin = [...svgPart.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)" y2="[\d.]+" stroke="[^"]+" stroke-width="1\.2"/g)].map((m) => [+m[1], +m[2]]);
+    ok(thin.length > 0, "нет ни одной выноски");
+    ok(thin.every(([a, b]) => b > a), `выноска идёт не к сетке: ${JSON.stringify(thin)}`);
+
+    /* Перенос: не больше трёх строк, длинное слово режется. */
+    ok(many.every((p) => p.lines.length <= 3), "больше трёх строк в подписи");
+    /* 60 знаков без пробелов режутся по 30: две строки, ни одна не шире. */
+    const longWord = layout([{ id: "w", week: 100, text: "я".repeat(60) }]);
+    ok(longWord[0].lines.length === 2, `длинное слово не перенесено: ${longWord[0].lines.length} строк`);
+    ok(longWord[0].lines.every((l) => l.length <= 30), "строка подписи шире 30 знаков");
+    /* Совсем длинный текст не выходит за три строки. */
+    const huge = layout([{ id: "h", week: 300, text: "слово ".repeat(40) }]);
+    eq(huge[0].lines.length, 3, "подпись длиннее трёх строк");
+
+    /* Веха за пределами сетки (неделя больше строк) просто не рисуется. */
+    eq(layout([{ id: "z", week: 74 * 52, text: "за горизонтом" }]).length, 0, "веха за горизонтом нарисована");
+    /* Мусор вместо вех не ломает раскладку. */
+    eq(layout([{ id: "x", week: -5, text: "до рождения" }]).length, 0, "веха до рождения нарисована");
+    eq(layout([{ id: "y", text: "без недели" }]).length, 0, "веха без недели нарисована");
+  });
+
+  /* ═══════════ §11. ДИАПАЗОН ЭПОХИ ═══════════ */
+
+  test("стена: подписи эпох — диапазон от начала до начала следующей, последняя до сегодня", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
+      { id: "a", name: "школа",  start: "2001-09-01", color: "c1" },
+      { id: "b", name: "универ", start: "2013-09-01", color: "c3" },
+      { id: "c", name: "работа", start: "2020-02-01", color: "c6" },
+    ], at: 3 }, marks: { items: [], at: 0 } }; lifeState()`);
+    const model = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74))`));
+    eq(model.bands.map((b) => b.name), ["школа", "универ", "работа"], "эпохи не по порядку");
+
+    /* Границы — полуинтервал [from, to): to это первая неделя, которая уже
+       не эта эпоха. Школа кончается там, где начинается универ, работа
+       доходит до сегодняшней недели включительно (to = сегодня + 1). */
+    const from = (name) => model.bands.find((b) => b.name === name).from;
+    const to = (name) => model.bands.find((b) => b.name === name).to;
+    eq(from("школа"), w.eval(`markWeekIndex("2001-09-01", "1995-06-15")`), "начало школы не по дате");
+    eq(to("школа"), from("универ"), "школа и универ не стыкуются");
+    eq(to("универ"), from("работа"), "универ и работа не стыкуются");
+    eq(to("работа"), w.eval(`markWeekIndex("2026-12-05", "1995-06-15")`) + 1, "последняя эпоха не до сегодня");
+    /* Диапазон не выходит за сетку. */
+    ok(model.bands.every((b) => b.from >= 0 && b.to < model.grid.total), "диапазон эпохи за пределами сетки");
+
+    /* Эпоха, начавшаяся в будущем, недель не имеет — подписи нет. */
+    w.eval(`state.life.epochs.items.push({ id: "f", name: "планы", start: "2030-01-01", color: "c8" }); lifeState()`);
+    const later = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74).bands.map((b) => b.name))`));
+    ok(!later.includes("планы"), "эпоха из будущего получила подпись");
+
+    /* Веха за горизонтом на сетке не рисуется. */
+    w.eval(`state.life.marks.items.push({ id: "far", date: "2099-01-01", text: "далеко" }); lifeState()`);
+    const marks = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74).marks)`));
+    eq(marks.length, 0, "веха за горизонтом нарисована");
+  });
+
+  /* ═══════════ §12. ГОРИЗОНТ ═══════════ */
+
+  test("стена: горизонт жизни из настроек — сетка, счётчик и mergeLife по years", async () => {
+    const { w } = await boot();
+    /* Дата рождения нужна уже здесь: без неё карточка показывает
+       приглашение, а не сетку, и проверки ниже ничего бы не значили. */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, epochs: { items: [], at: 0 }, marks: { items: [], at: 0 } }; lifeState()`);
+    /* По умолчанию — 74 года из настроек. */
+    eq(w.eval("lifeYears()"), 74, "горизонт по умолчанию не 74");
+    eq(w.eval("lifeGrid('1995-06-15', '2026-12-05').total"), 74 * 52, "сетка не по горизонту");
+
+    /* Запись: вне 60…100 — ошибка, внутри — сохраняется со своей меткой. */
+    ok(/invalid/.test(w.eval(`JSON.stringify(writeLifeYears(59))`)), "59 лет приняты");
+    ok(/invalid/.test(w.eval(`JSON.stringify(writeLifeYears(101))`)), "101 год принят");
+    ok(/invalid/.test(w.eval(`JSON.stringify(writeLifeYears("не число"))`)), "мусор принят");
+    w.eval("writeLifeYears(90)");
+    eq(w.eval("state.life.years"), 90, "горизонт не сохранился");
+    ok(w.eval("state.life.yearsAt") > 0, "нет метки времени горизонта");
+    eq(w.eval("lifeGrid('1995-06-15', '2026-12-05').total"), 90 * 52, "сетка не пересчиталась под горизонт");
+    eq(w.eval("lifeWeeksLived('1900-01-01', '2026-12-05')"), 90 * 52, "счётчик не по горизонту");
+    /* Веха за новым горизонтом исчезает, а внутри — остаётся. */
+    eq(w.eval(`markWeekIndex("2026-12-05", "1900-01-01")`), null, "неделя за горизонтом посчиталась");
+    w.eval("writeLifeYears(74)");
+
+    /* Карточка: поле с горизонтом и пояснение про среднее, не прогноз. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(100);
+    const card = w.document.getElementById("lifeCard");
+    ok(card.querySelector("#lifeYears"), "нет поля горизонта");
+    eq(card.querySelector("#lifeYears").value, "74", "поле не показывает горизонт");
+    eq(card.querySelector("#lifeYears").min, "60", "минимум не 60");
+    eq(card.querySelector("#lifeYears").max, "100", "максимум не 100");
+    ok(/средняя продолжительность жизни мужчин/.test(card.textContent), "нет пояснения про среднее");
+    ok(/среднее, а не прогноз/.test(card.textContent), "нет оговорки «не прогноз»");
+
+    /* Карточка перерисована под 74 — перепроверяем поле после перерисовки:
+       раньше renderLife отдавал кэш и в поле оставалось старое значение. */
+    w.eval("renderLife()");
+    await sleep(200);
+    eq(w.document.getElementById("lifeYears").value, "74", "поле не показывает текущий горизонт");
+
+    /* Всё, что ниже, работает со свежим узлом: карточка могла быть
+       пересоздана, и старая ссылка осталась бы на отвязанном узле. */
+    const fresh = () => w.document.getElementById("lifeCard");
+    const yearsInput = () => fresh().querySelector("#lifeYears");
+    eq(yearsInput().value, "74", "поле горизонта не в актуальной карточке");
+
+    /* Через интерфейс: меняем поле и сохраняем. */
+    w.eval(`document.getElementById("lifeYears").value = "85"`);
+    w.eval(`document.querySelector("[data-years-save]").click()`);
+    await sleep(150);
+    eq(w.eval("state.life.years"), 85, "горизонт не сохранился кнопкой");
+    /* Кнопка перерисовывает карточку сама — проверяем это, а не кэш. */
+    eq(w.document.getElementById("lifeCard").dataset.html.length > 0, true, "карточка не перерисована");
+    /* Карточка перерисовывается целиком: ждём, пока в ней появится 85 строк,
+       а не фиксированную паузу — рендер 4420 клеток не мгновенный. */
+    let rows = 0;
+    for (let i = 0; i < 40; i++) {
+      rows = fresh().querySelectorAll(".life-row").length;
+      if (rows === 85) break;
+      await sleep(50);
+    }
+    eq(rows, 85, `строк не 85: ${rows} (html ${fresh().innerHTML.length})`);
+
+    /* mergeLife: годы побеждают по своему yearsAt, независимо от birth и списков. */
+    const run = (local, remote) =>
+      JSON.parse(w.eval(`JSON.stringify(mergeLife(${JSON.stringify(local)}, ${JSON.stringify(remote)}))`));
+    let r = run({ birth: "1995-06-15", at: 10, years: 90, yearsAt: 500 }, { birth: "1995-06-15", at: 20, years: 70, yearsAt: 400 });
+    eq(r.merged.years, 90, "не взяли свой более поздний горизонт");
+    eq(r.localWon, true, "свой горизонт не досылаем");
+    r = run({ birth: "1995-06-15", at: 10, years: 70, yearsAt: 400 }, { birth: "1995-06-15", at: 20, years: 90, yearsAt: 500 });
+    eq(r.merged.years, 90, "не взяли серверный горизонт");
+    eq(r.localWon, false, "серверный горизонт собрались досылать");
+    /* Равное время — наш. */
+    r = run({ birth: "1995-06-15", at: 1, years: 88, yearsAt: 100 }, { birth: "1995-06-15", at: 1, years: 66, yearsAt: 100 });
+    eq(r.merged.years, 88, "при равном yearsAt не наш горизонт");
+    /* Только у одной стороны. */
+    r = run({ birth: "1995-06-15", at: 1 }, { birth: "1995-06-15", at: 1, years: 80, yearsAt: 5 });
+    eq(r.merged.years, 80, "серверный горизонт потерялся");
+    r = run({ birth: "1995-06-15", at: 1, years: 80, yearsAt: 5 }, { birth: "1995-06-15", at: 1 });
+    eq(r.merged.years, 80, "свой горизонт потерялся");
+    eq(r.localWon, true, "свой горизонт не досылаем");
+    /* Мусор за границы не считается горизонтом. */
+    r = run({ birth: "1995-06-15", at: 1, years: 500, yearsAt: 100 }, { birth: "1995-06-15", at: 1, years: 80, yearsAt: 50 });
+    eq(r.merged.years, 80, "мусорный горизонт перебил настоящий");
+    /* Старые данные без years остаются рабочими. */
+    r = run({ birth: "1995-06-15", at: 1 }, { birth: "1995-06-15", at: 1 });
+    eq(r.merged.years, undefined, "появился горизонт из пустоты");
+    eq(w.eval("clampYears(undefined)"), 74, "без горизонта не подставилось 74");
+  });
+
+  /* ═══════════ §13. ВЫРАВНИВАНИЕ ПОДПИСЕЙ ВОЗРАСТА ═══════════ */
+
+  test("стена: подписи возраста стоят у своих строк, а не выше", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 0 }, marks: { items: [], at: 0 } }; lifeState()`);
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(120);
+    const card = w.document.getElementById("lifeCard");
+    const ages = [...card.querySelectorAll(".life-age")];
+    eq(ages.length, 74, "подписей возраста не по числу лет");
+
+    /* Баг был в том, что у колонки не было отступа под строку номеров
+       недель, и подпись «25» стояла выше 25-й строки. Теперь отступ есть
+       и равен высоте строки номеров — тогда высота строки возраста и
+       высота строки сетки совпадают, и подписи не съезжают. */
+    const col = card.querySelector(".life-age-col");
+    const nums = card.querySelector(".life-week-nums");
+    ok(col && nums, "нет колонки возраста или строки номеров");
+    const colPad = parseFloat(col.style.paddingTop || "0");
+    const numsH = parseFloat(nums.style.height || nums.offsetHeight || "0") || 12;
+    eq(colPad, numsH, "отступ колонки возраста не равен высоте строки номеров");
+
+    /* Каждая подпись — в своей строке: data-age и текст сходятся,
+       подпись «25» на 25-м месте. */
+    const labeled = ages.map((a, i) => ({ i, age: a.dataset.age, text: a.textContent.trim() }));
+    labeled.forEach((x) => eq(String(x.i), x.age, "подписи возраста не по порядку"));
+    eq(labeled[25].text, "25", "подпись 25 не на 25-й строке");
+    eq(labeled[25].i, 25, "подпись 25 съехала");
+    eq(labeled[0].text, "0", "первая подпись не 0");
+    eq(labeled[70].text, "70", "подпись 70 не на 70-й строке");
+    /* Пустые строки не подписаны — иначе сетка пестрела бы цифрами. */
+    eq(labeled.filter((x) => x.text).length, 15, "подписаны не только кратные пяти");
+
+    /* Высота строк одинаковая: иначе подпись «плывёт» относительно клеток. */
+    const row = card.querySelector(".life-row");
+    eq(row.style.height, ages[0].style.height, "высота строки сетки и подписи возраста разная");
+    eq(ages.every((a) => a.style.height === ages[0].style.height), true, "высота подписей возраста разная");
+  });
+
+  /* ═══════════ §14. ФОРМА ЭПОХИ ═══════════ */
+
+  test("стена: в форме эпохи дата пустая, цвет не выбран, случайная эпоха не создаётся", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 0 }, marks: { items: [], at: 0 } }; lifeState()`);
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(100);
+    let card = w.document.getElementById("lifeCard");
+
+    eq(card.querySelector("#epochStart").value, "", "дата начала подставлена заранее");
+    eq(card.querySelectorAll('input[name="lifeColor"]:checked').length, 0, "цвет выбран заранее");
+
+    /* Нажатие «Добавить» без данных ничего не создаёт и говорит почему. */
+    w.eval(`(function(){ window.__toasts = []; window.toast = function (m) { window.__toasts.push(String(m)); }; })()`);
+    w.eval(`document.querySelector("[data-epoch-add]").click()`);
+    await sleep(60);
+    eq(w.eval("state.life.epochs.items.length"), 0, "случайная эпоха создалась");
+    ok(w.eval("__toasts.join(' | ')").length > 0, "ничего не сказали про пустую дату");
+
+    /* Дата есть, цвета нет — тоже не создаём. */
+    w.eval(`document.getElementById("epochName").value = "учёба"`);
+    w.eval(`document.getElementById("epochStart").value = "2020-01-01"`);
+    w.eval(`document.querySelector("[data-epoch-add]").click()`);
+    await sleep(60);
+    eq(w.eval("state.life.epochs.items.length"), 0, "эпоха без цвета создалась");
+    ok(/цвет/i.test(w.eval("__toasts.join(' | ')")), "про цвет не сказали");
+
+    /* Всё на месте — создаётся. */
+    w.eval(`document.querySelector('input[name="lifeColor"][value="c4"]').checked = true`);
+    w.eval(`document.querySelector("[data-epoch-add]").click()`);
+    await sleep(150);
+    eq(w.eval("state.life.epochs.items.length"), 1, "эпоха с датой и цветом не создалась");
+    eq(w.eval("state.life.epochs.items[0].color"), "c4", "цвет эпохи не тот");
+
+    /* После перерисовки форма снова чистая. */
+    card = w.document.getElementById("lifeCard");
+    eq(card.querySelector("#epochStart").value, "", "дата осталась после добавления");
+    eq(card.querySelectorAll('input[name="lifeColor"]:checked').length, 0, "цвет остался выбранным");
+  });
+
+  /* ═══════════ §15. УЗКИЙ РЕЖИМ ═══════════ */
+
+  test("стена: на телефоне без выносок — номер на кружке и список под сеткой", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
+      { id: "a", name: "школа", start: "2001-09-01", color: "c1" }
+    ], at: 3 }, marks: { items: [
+      { id: "m1", date: "2021-03-01", text: "первый оффер" },
+      { id: "m2", date: "2019-05-05", text: "переезд" },
+    ], at: 4 } }; lifeState()`);
+
+    const narrow = w.eval(`lifeGraphHTML({ mode: "narrow", cell: 6, today: "2026-12-05" })`);
+    ok(!/class="life-svg"/.test(narrow), "в узком режиме рисуются выноски");
+    ok(/life-mark-list/.test(narrow), "нет списка вех под сеткой");
+    eq((narrow.match(/life-mark-num/g) || []).length >= 2, true, "у вех нет номеров");
+    /* Список: номер, дата в привычном виде и текст. */
+    ok(/1[\s\S]{0,200}05\.05\.2019[\s\S]{0,120}переезд/.test(narrow), "в списке нет номера, даты и текста");
+    ok(!/Поверни телефон/.test(narrow), "подсказка про поворот попала в сетку");
+
+    /* Легенда эпох в узком режиме остаётся. */
+    ok(/life-legend/.test(narrow) && /школа/.test(narrow), "в узком режиме нет легенды эпох");
+
+    /* В обычной карточке (jsdom без раскладки) режим широкий — с выносками. */
+    const wide = w.eval(`lifeGraphHTML({ mode: "card", cell: 10, today: "2026-12-05" })`);
+    ok(/class="life-svg"/.test(wide), "в карточке нет выносок");
+  });
+
+  /* ═══════════ §16. РАЗВЕРНУТЫЙ ГРАФИК ═══════════ */
+
+  test("стена: график разворачивается на весь экран и закрывается тремя способами", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
+      { id: "a", name: "школа", start: "2001-09-01", color: "c1" }
+    ], at: 3 }, marks: { items: [{ id: "m1", date: "2021-03-01", text: "оффер" }], at: 4 } }; lifeState()`);
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(120);
+
+    const body = w.document.body;
+    eq(body.style.overflow || "", "", "прокрутка была заблокирована до открытия");
+
+    /* Открытие кнопкой в шапке карточки. */
+    w.eval(`document.querySelector("[data-life-expand]").focus()`);
+    w.eval(`document.querySelector("[data-life-expand]").click()`);
+    await sleep(150);
+    let overlay = w.document.getElementById("lifeOverlay");
+    ok(overlay, "оверлей не открылся");
+    eq(w.document.querySelectorAll("#lifeOverlay").length, 1, "оверлеев больше одного");
+    eq(body.style.overflow, "hidden", "прокрутка страницы не заблокирована");
+    const dialog = overlay.querySelector('[role="dialog"]');
+    ok(dialog, "нет role=dialog");
+    eq(dialog.getAttribute("aria-modal"), "true", "нет aria-modal");
+    ok(/Прожито недель: \d+ из \d+/.test(overlay.textContent), "в оверлее нет счётчика недель");
+    ok(!/осталось жить/i.test(overlay.textContent), "в оверлее появилось «осталось жить»");
+
+    /* В развёрнутом режиме клетка крупнее, чем в карточке. */
+    const cardCell = parseFloat(w.eval(`document.querySelector("#lifeCard .life-cell").style.width`));
+    const fullCell = parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`));
+    ok(fullCell > cardCell, `клетка в оверлее не крупнее карточки: ${fullCell} ≤ ${cardCell}`);
+    eq(fullCell, 16, "клетка по умолчанию не 16 px");
+
+    /* Выноски есть даже в «узком» окне — там jsdom вообще без ширины. */
+    ok(overlay.querySelectorAll(".life-callout").length > 0, "в развёрнутом режиме нет выносок");
+    ok(overlay.querySelectorAll(".life-band").length > 0, "в развёрнутом режиме нет подписей эпох");
+
+    /* Кнопки размера клетки пересчитывают раскладку. */
+    w.eval(`document.querySelector('[data-life-zoom="1"]').click()`);
+    await sleep(120);
+    eq(parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`)), 18, "крупнее не стало");
+    w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
+    w.eval(`document.querySelector('[data-life-zoom="-1"]').click()`);
+    await sleep(120);
+    eq(parseFloat(w.eval(`document.querySelector("#lifeOverlay .life-cell").style.width`)), 14, "мельче не стало");
+
+    /* Нажатие по кружку вехи показывает текст и оверлей не закрывает. */
+    w.eval(`(function(){ window.__toasts = []; window.toast = function (m) { window.__toasts.push(String(m)); }; })()`);
+    w.eval(`document.querySelector("#lifeOverlay [data-mark-week]").click()`);
+    await sleep(120);
+    ok(w.eval("__toasts.join(' | ')").includes("оффер"), "нажатие на веху не показало текст");
+    ok(w.document.getElementById("lifeOverlay"), "нажатие на веху закрыло график");
+
+    /* Повторное открытие не плодит оверлеи. */
+    w.eval("openLifeOverlay(); openLifeOverlay();");
+    await sleep(80);
+    w.eval(`document.querySelector("#lifeCard [data-life-expand]").click()`);
+    await sleep(80);
+    eq(w.document.querySelectorAll("#lifeOverlay").length, 1, "оверлеи наплодились");
+
+    /* Закрытие кнопкой ✕: фокус возвращается на «Развернуть». */
+    w.eval(`document.querySelector("[data-life-close]").click()`);
+    await sleep(120);
+    eq(w.document.getElementById("lifeOverlay"), null, "крестик не закрыл");
+    eq(body.style.overflow, "", "прокрутка страницы не вернулась");
+    eq(w.document.activeElement && w.document.activeElement.dataset ? w.document.activeElement.dataset.lifeExpand !== undefined : false, true, "фокус не вернулся на «Развернуть»");
+
+    /* Закрытие по Esc. */
+    w.eval("openLifeOverlay()");
+    await sleep(100);
+    w.eval(`document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    await sleep(120);
+    eq(w.document.getElementById("lifeOverlay"), null, "Esc не закрыл");
+
+    /* Закрытие по фону. */
+    w.eval("openLifeOverlay()");
+    await sleep(100);
+    w.eval(`document.querySelector("[data-life-backdrop]").click()`);
+    await sleep(120);
+    eq(w.document.getElementById("lifeOverlay"), null, "фон не закрыл");
+    eq(body.style.overflow, "", "после фона прокрутка не вернулась");
+
+    /* Нажатие по свободному месту сетки в карточке тоже разворачивает. */
+    w.eval(`document.querySelector("#lifeCard .life-svg").dispatchEvent(new window.MouseEvent("click", { bubbles: true }))`);
+    await sleep(120);
+    ok(w.document.getElementById("lifeOverlay"), "нажатие по сетке не развернуло");
+    w.eval("closeLifeOverlay()");
+    await sleep(60);
+    eq(w.document.getElementById("lifeOverlay"), null, "после нажатия по сетке оверлей не закрылся");
+  });
+
+  /* ═══════════ §17. ШИРИНА КАРТОЧКИ ═══════════ */
+
+  test("стена: карточка жизни на две колонки, клетка не мельче 6 px, узкий режим по ширине", async () => {
+    const { w } = await boot();
+    /* read() в этой обвязке не передаётся — файл читаем обычным fs из
+       каталога тестов, тот же, что и у обвязки. */
+    const css = readCss("styles.css");
+    ok(/\.life-card\s*\{[^}]*grid-column:\s*span 2/.test(css), "карточка не занимает две колонки");
+    ok(/@media \(max-width: 900px\)[\s\S]{0,400}\.life-card\s*\{[^}]*grid-column:\s*auto/.test(css), "на узком экране карточка не на всю ширину");
+
+    /* Ширина от карточки: широкая — две колонки с выносками, узкая — без. */
+    const wide = JSON.parse(w.eval(`JSON.stringify(lifeCardLayout({ clientWidth: 1000 }))`));
+    eq(wide.mode, "card", "широкая карточка не в режиме карточки");
+    ok(wide.cell >= 6, `клетка мельче 6 px: ${wide.cell}`);
+    const narrow = JSON.parse(w.eval(`JSON.stringify(lifeCardLayout({ clientWidth: 420 }))`));
+    eq(narrow.mode, "narrow", "узкая карточка не в узком режиме");
+    ok(narrow.cell >= 4, "в узком режиме клетка слишком мелкая");
+
+    /* Горизонт 100 лет при узкой карточке не ломает размер: клетка не
+       уходит в отрицательные значения. */
+    w.eval(`state.life = { birth: "1950-06-15", at: 1, years: 100, yearsAt: 2, epochs: { items: [], at: 0 }, marks: { items: [], at: 0 } }; lifeState()`);
+    const veryNarrow = JSON.parse(w.eval(`JSON.stringify(lifeCardLayout({ clientWidth: 300 }))`));
+    ok(veryNarrow.cell >= 4, `при 100 годах клетка мельче 4 px: ${veryNarrow.cell}`);
+    eq(veryNarrow.mode, "narrow", "300 px — не узкий режим");
+  });
+
 }
