@@ -168,7 +168,8 @@ function epochAt(dateKey, epochs) {
 function epochCell(dateKey, today, epochs) {
   const hit = epochAt(dateKey, epochs);
   if (!hit) return null;
-  return { color: hit.epoch.color, future: dateKey > today };
+  /* id эпохи нужен наведению: по нему подсвечиваются все её недели. */
+  return { color: hit.epoch.color, id: hit.epoch.id, future: dateKey > today };
 }
 
 /* ─────────── вехи ─────────── */
@@ -406,6 +407,7 @@ function lifeGrid(birth, today, horizon) {
         lived: n < lived,
         current: n === lived && lived < total,
         epoch: ep ? ep.color : null,
+        epochBand: ep ? ep.id : null,
         future: ep ? ep.future : false,
       });
     }
@@ -744,6 +746,7 @@ function lifeCardRoot() {
   if (grid) grid.appendChild(root);
   else panel.appendChild(root);
   bindLifeCard(root);
+  bindLifeHover(root);
   return root;
 }
 
@@ -874,9 +877,11 @@ function lifeGraphHTML(opts) {
   const rowH = pitch;
   const gridW = LIFE_WEEKS_PER_YEAR * pitch - gap;
   const gridH = grid.years.length * rowH - gap;
-  /* Ширина SVG — зона выносок + сетка + подписи эпох: колонка возраста
-     стоит слева отдельно и в SVG не входит. */
-  const width = leftPad + gridW + rightPad;
+  /* Ширина SVG — зона выносок + колонка возраста + сетка + подписи эпох.
+     Возраст стоит ВПЛОТНУЮ к клеткам (как в «Жизни в неделях»), а зона
+     выносок — левее него: иначе подписи возраста уезжали от сетки на всю
+     ширину выносок и читались как чужие. */
+  const width = leftPad + ageW + gridW + rightPad;
   const height = numH + gridH;
 
   /* Y каждой строки в координатах SVG и в координатах сетки. */
@@ -884,6 +889,8 @@ function lifeGraphHTML(opts) {
      дальше по pitch. Раскладка выносок считает от этих же чисел — тогда
      кольцо попадает ровно в центр клетки. */
   const rowsTopSvg = grid.years.map((_, y) => numH + y * rowH);
+  /* Левый край сетки внутри SVG: сначала зона выносок, потом возраст. */
+  const gridX = leftPad + ageW;
 
   const colorOfWeek = {};
   grid.years.forEach((cells, y) => {
@@ -914,7 +921,9 @@ function lifeGraphHTML(opts) {
             badge = `<span class="life-mark" data-mark-week="${c.n}" style="--mk: var(--life-${m.color})" title="${escapeHtml(hits.map((x) => x.text).join(" · "))}"></span>`;
           }
           const title = `${y} лет, ${(c.n % LIFE_WEEKS_PER_YEAR) + 1}-я неделя${c.key ? ": " + c.key : ""}`;
-          return `<i class="${cls.join(" ")}" style="width:${cell}px;height:${cell}px" title="${escapeHtml(title)}">${badge}</i>`;
+          /* data-ep — чтобы наведение на подпись эпохи подсвечивало её недели. */
+          const epAttr = c.epochBand ? ` data-ep="${escapeHtml(c.epochBand)}"` : "";
+          return `<i class="${cls.join(" ")}"${epAttr} style="width:${cell}px;height:${cell}px" title="${escapeHtml(title)}">${badge}</i>`;
         })
         .join("");
       const yearsLeft = callouts ? "" : "";
@@ -943,8 +952,8 @@ function lifeGraphHTML(opts) {
              to - 1: иначе подпись эпохи уезжает на строку ниже. */
           const bottom = Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR) * rowH + cell;
           const midY = (top + bottom) / 2;
-          const x = leftPad + gridW;
-          return `<g class="life-band" data-band="${escapeHtml(b.id)}">
+          const x = gridX + gridW;
+          return `<g class="life-band" data-band="${escapeHtml(b.id)}" data-color="${escapeHtml(b.color)}">
             <line x1="${x}" y1="${midY}" x2="${x + 16}" y2="${midY}" stroke="var(--life-${b.color})" stroke-width="1.5" />
             <text x="${x + 22}" y="${midY}" class="life-band-name" style="--mk: var(--life-${b.color})" transform="rotate(-90 ${x + 22} ${midY})" text-anchor="middle" dominant-baseline="middle">${escapeHtml(b.name)}</text>
           </g>`;
@@ -956,9 +965,9 @@ function lifeGraphHTML(opts) {
   const calloutItems = marks.map((m) => ({ id: m.id, week: m.week, text: m.text }));
   const layout = callouts
     ? calloutLayout(calloutItems, cell, rowsTopSvg, {
-        xRight: leftPad - 24,
+        xRight: leftPad - 18,
         width: calloutWidth,
-        gridX: leftPad,
+        gridX,
         ring: Math.max(2.5, cell * 0.55),
       })
     : [];
@@ -967,24 +976,45 @@ function lifeGraphHTML(opts) {
     markColor[m.id] = m.color;
   });
 
-  const calloutSvg = layout
+  /* ── интерактивный слой: выноска и подсветка эпохи появляются по наведению ──
+
+     Постоянных выносок больше нет: подпись вехи — это текст на прозрачном
+     прямоугольнике, он виден всегда, а линия и кольцо появляются, когда на
+     него (или на его кружок на сетке) навели мышь или палец. Так сетка не
+     зарастает диагоналями, а связь «подпись → неделя» не теряется. */
+  const calloutGroups = layout
     .map((p) => {
       const color = `var(--life-${markColor[p.id] || "c1"})`;
       const ringR = p.ring;
       const textY = p.y + 11;
-      return `<g class="life-callout" data-callout="${escapeHtml(p.id)}">
-        <line x1="${p.line.x1}" y1="${p.line.y1}" x2="${p.line.x2}" y2="${p.line.y2}" stroke="${color}" stroke-width="1.2" />
-        <circle cx="${p.cx}" cy="${p.cy}" r="${ringR}" fill="none" stroke="${color}" stroke-width="1.6" />
-        <circle cx="${p.cx}" cy="${p.cy}" r="${Math.max(1, ringR / 3)}" fill="${color}" />
-        <text x="${p.x + p.w}" y="${textY}" class="life-callout-text" text-anchor="end">
-          ${p.lines.map((ln, i) => `<tspan x="${p.x + p.w}" dy="${i === 0 ? 0 : 13}">${escapeHtml(ln)}</tspan>`).join("")}
-        </text>
+      const lines = p.lines
+        .map((ln, i) => `<tspan x="${p.x + p.w}" dy="${i === 0 ? 0 : 13}">${escapeHtml(ln)}</tspan>`)
+        .join("");
+      return `<g class="life-callout" data-callout="${escapeHtml(p.id)}" data-week="${p.week}">
+        <rect class="life-callout-hit" x="${p.x - 4}" y="${p.y - 2}" width="${p.w + 8}" height="${p.h + 4}" rx="4" />
+        <text class="life-callout-text" x="${p.x + p.w}" y="${textY}" text-anchor="end">${lines}</text>
+        <line class="life-callout-line" x1="${p.line.x1}" y1="${p.line.y1}" x2="${p.line.x2}" y2="${p.line.y2}" stroke="${color}" />
+        <circle class="life-callout-ring" cx="${p.cx}" cy="${p.cy}" r="${ringR}" fill="none" stroke="${color}" />
+        <circle class="life-callout-dot" cx="${p.cx}" cy="${p.cy}" r="${Math.max(1, ringR / 3)}" fill="${color}" />
       </g>`;
     })
     .join("");
 
+  /* Невидимые мишени для наведения прямо на клетку: у каждой вехи —
+     прямоугольник вокруг её недели. По ним же ловит и тач, и мышь. */
+  const markTargets = layout
+    .map(
+      (p) =>
+        `<rect class="life-mark-hit" data-callout-target="${escapeHtml(p.id)}" x="${p.cx - cell / 2 - 1}" y="${p.cy - cell / 2 - 1}" width="${cell + 2}" height="${cell + 2}" />`
+    )
+    .join("");
+
   const svg = callouts
-    ? `<svg class="life-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${calloutSvg}${bandLabels}</svg>`
+    ? `<svg class="life-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+        ${bandLabels}
+        ${markTargets}
+        ${calloutGroups}
+      </svg>`
     : "";
 
   /* Телефон: нумерованный список «1 — 12.03.2024 — текст» под сеткой. */
@@ -1013,13 +1043,13 @@ function lifeGraphHTML(opts) {
      SVG считаются от левого края зоны выносок, то есть от 0. */
   return `
     <div class="life-graph life-graph-${mode}" data-mode="${mode}" style="--life-cell:${cell}px;--life-gap:${gap}px;--life-pitch:${pitch}px;--life-left:${leftPad}px;--life-right:${rightPad}px">
-      <div class="life-grid-wrap">
+      <div class="life-grid-wrap" style="padding-left:${leftPad}px">
         <div class="life-age-col" style="flex-basis:${ageW}px;gap:${gap}px;padding-top:${numH}px">${ages}</div>
         <div class="life-grid-scroll">
-          <div class="life-grid-layer" style="min-width:${width - ageW}px">
+          <div class="life-grid-layer" style="min-width:${width - leftPad}px">
             ${svg}
-            <div class="life-week-nums" style="gap:${gap}px;padding-left:${leftPad}px">${weekNums}</div>
-            <div class="life-grid" style="gap:${gap}px;padding-left:${leftPad}px;padding-right:${rightPad}px">${rows}</div>
+            <div class="life-week-nums" style="gap:${gap}px;padding-left:${ageW}px">${weekNums}</div>
+            <div class="life-grid" style="gap:${gap}px;padding-left:${ageW}px;padding-right:${rightPad}px">${rows}</div>
           </div>
         </div>
       </div>
@@ -1180,6 +1210,96 @@ function lifeOverlayRedraw() {
   if (plus) plus.disabled = lifeFullCell >= LIFE_FULL_CELL_MAX;
 }
 
+/* ─────────── наведение: выноска и подсветка эпохи ───────────
+
+   Один делегированный обработчик на весь график: наведение на подпись вехи,
+   на её кружок на сетке или на любую клетку эпохи. Мышь и перо — mouseover,
+   палец — pointerdown (на тачфоне наведения нет, поэтому короткое касание
+   работает как наведение). Состояние снимается при уходе за пределы
+   графика и при перерисовке. */
+function bindLifeHover(root) {
+  if (!root || root.__vpHover) return;
+  root.__vpHover = true;
+
+  /* Подсветка — ОДНИМ классом на графике, а не классами на тысячах клеток.
+     Раньше на каждое движение мыши 961 клетке добавлялся класс, и наведение
+     стоило ~70 мс; в браузере это заметные рывки. Теперь CSS сам красит
+     недели нужной эпохи по data-ep: .life-graph[data-lit="a"] …
+     Снять/поставить два атрибута — доли миллисекунды. */
+  let litBand = null;
+  let litMark = null;
+
+  const graphOf = (el) => {
+    const g = el.closest ? el.closest(".life-graph") : null;
+    return g || root.querySelector(".life-graph");
+  };
+
+  const clear = () => {
+    root.querySelectorAll(".life-graph").forEach((g) => {
+      g.removeAttribute("data-lit");
+      g.removeAttribute("data-lit-mark");
+    });
+    root.querySelectorAll(".life-band-hover").forEach((n) => n.classList.remove("life-band-hover"));
+    root.querySelectorAll(".life-callout.life-hover").forEach((n) => n.classList.remove("life-hover"));
+    litBand = null;
+    litMark = null;
+  };
+
+  const highlightBand = (el) => {
+    const g = el.closest("[data-band]");
+    const cell = el.closest("[data-ep]");
+    const id = g ? g.dataset.band : cell ? cell.dataset.ep : null;
+    if (!id) return false;
+    if (litBand === id) return true;
+    if (litMark) clear();
+    litBand = id;
+    /* CSS красит по ЦВЕТУ эпохи: клетки уже размечены life-ep-cN, и
+       отдельный список id для них не нужен. Цвет берём у самой подписи. */
+    const bandEl = root.querySelector(`[data-band="${id}"]`);
+    const chip = bandEl ? bandEl.querySelector(".life-band-name") : null;
+    const color = bandEl && bandEl.dataset.color ? bandEl.dataset.color : "";
+    const host = graphOf(el);
+    if (host) host.setAttribute("data-lit", color || "");
+    if (bandEl) bandEl.classList.add("life-band-hover");
+    return true;
+  };
+
+  const highlightCallout = (el) => {
+    const g = el.closest("[data-callout]");
+    const hit = el.closest("[data-callout-target]");
+    const id = g ? g.dataset.callout : hit ? hit.dataset.calloutTarget : null;
+    if (!id) return false;
+    if (litMark === id) return true;
+    const wasBand = litBand;
+    if (wasBand) clear();
+    litMark = id;
+    const host = graphOf(el);
+    if (host && g) host.setAttribute("data-lit-mark", g.dataset.week);
+    if (g) g.classList.add("life-hover");
+    return true;
+  };
+
+  const onMove = (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    /* Сначала веха, потом эпоха: подпись вехи лежит поверх пустого места и
+       может пересекаться с зоной эпохи. */
+    if (highlightCallout(t)) return;
+    if (highlightBand(t)) return;
+    clear();
+  };
+
+  root.addEventListener("mouseover", (e) => {
+    onMove(e);
+  });
+  root.addEventListener("mouseleave", clear);
+  root.addEventListener("pointerdown", (e) => {
+    onMove(e);
+  });
+  root.addEventListener("focusin", onMove);
+  root.addEventListener("focusout", clear);
+}
+
 function openLifeOverlay() {
   if (typeof document === "undefined" || !lifeState().birth) return null;
   /* Второй оверлей не плодим: если он уже открыт — просто перерисовываем. */
@@ -1198,6 +1318,7 @@ function openLifeOverlay() {
   overlay.innerHTML = lifeOverlayHTML();
   document.body.appendChild(overlay);
   lifeOverlayRedraw();
+  bindLifeHover(overlay);
 
   overlay.addEventListener("click", (e) => {
     const t = e.target;

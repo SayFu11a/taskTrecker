@@ -188,8 +188,16 @@ export function register({ test, eq, ok, boot, sleep }) {
     /* Будущее — бледное, прожитое — полным цветом. */
     w.eval(`state.life.epochs.items.push({ id: "f", name: "планы", start: "2030-01-01", color: "c8" }); lifeState()`);
     /* До перекрытия (2015-03-01) в силе ещё «универ» — c3. */
-    eq(w.eval(`JSON.stringify(epochCell("2015-01-01", "2026-12-05"))`), JSON.stringify({ color: "c3", future: false }), "прошлое не полным цветом");
-    eq(w.eval(`JSON.stringify(epochCell("2031-01-01", "2026-12-05"))`), JSON.stringify({ color: "c8", future: true }), "будущее не бледное");
+    /* epochCell теперь отдаёт и id эпохи — по нему наведение подсвечивает
+       все её недели. Проверяем значимые поля, а не весь объект: иначе
+       каждая новая деталь ломает тест. */
+    const past = JSON.parse(w.eval(`JSON.stringify(epochCell("2015-01-01", "2026-12-05"))`));
+    eq(past.color, "c3", "прошлое не полным цветом");
+    eq(past.future, false, "прошлое помечено будущим");
+    ok(typeof past.id === "string" && past.id, "у эпохи нет id для подсветки");
+    const future = JSON.parse(w.eval(`JSON.stringify(epochCell("2031-01-01", "2026-12-05"))`));
+    eq(future.color, "c8", "будущее не тем цветом");
+    eq(future.future, true, "будущее не бледное");
 
     /* И на реальной сетке. Клетка — начало недели, поэтому цвет каждой
        недели считается по её понедельнику, а не по любому дню внутри:
@@ -562,16 +570,20 @@ export function register({ test, eq, ok, boot, sleep }) {
       { id: "m1", date: "2021-03-01", text: "первый оффер" },
       { id: "m2", date: "2015-06-01", text: "стажировка" },
     ], at: 4 } }; lifeState()`);
+    /* Выноски теперь появляются по наведению: линия и кольцо лежат в SVG
+       всегда, но скрыты (opacity: 0) и проявляются классом life-hover.
+       Проверяем и геометрию, и то, что связь «подпись → линия» есть. */
     const realHtml = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
     const shiftMatch = /--life-left:(\d+)px/.exec(realHtml);
     ok(shiftMatch && Number(shiftMatch[1]) > 0, "в карточке нет левой зоны под выноски");
     const svgPart = realHtml.slice(realHtml.indexOf("<svg"), realHtml.indexOf("</svg>"));
-    const lines = [...svgPart.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
-    ok(lines.length > 0, "в SVG нет ни одной линии");
-    /* Линии выносок (тонкие, 1.2) идут слева направо: от подписи к сетке. */
-    const thin = [...svgPart.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)" y2="[\d.]+" stroke="[^"]+" stroke-width="1\.2"/g)].map((m) => [+m[1], +m[2]]);
-    ok(thin.length > 0, "нет ни одной выноски");
-    ok(thin.every(([a, b]) => b > a), `выноска идёт не к сетке: ${JSON.stringify(thin)}`);
+    const lines = [...svgPart.matchAll(/<line class="life-callout-line" x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+    ok(lines.length > 0, "в SVG нет ни одной выноски");
+    ok(lines.every(([a, b]) => b > a), `выноска идёт не к сетке: ${JSON.stringify(lines)}`);
+    /* Кольцо в конце линии и точка внутри — на той же клетке. */
+    const rings = [...svgPart.matchAll(/<circle class="life-callout-ring" cx="([\d.]+)" cy="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+    eq(rings.length, lines.length, "колец не столько же, сколько выносок");
+    ok(lines.every(([, x2], i) => Math.abs(rings[i][0] - x2) < 0.01), "кольцо не на конце выноски");
 
     /* Перенос: не больше трёх строк, длинное слово режется. */
     ok(many.every((p) => p.lines.length <= 3), "больше трёх строк в подписи");
@@ -945,6 +957,109 @@ export function register({ test, eq, ok, boot, sleep }) {
     const veryNarrow = JSON.parse(w.eval(`JSON.stringify(lifeCardLayout({ clientWidth: 300 }))`));
     ok(veryNarrow.cell >= 4, `при 100 годах клетка мельче 4 px: ${veryNarrow.cell}`);
     eq(veryNarrow.mode, "narrow", "300 px — не узкий режим");
+  });
+
+  /* ═══════════ §18. НАВЕДЕНИЕ ═══════════ */
+
+  test("стена: наведение на веху показывает выноску, на эпоху — подсвечивает её недели", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
+      { id: "ep-школа", name: "школа", start: "2001-09-01", color: "c1" },
+      { id: "ep-работа", name: "работа", start: "2020-02-01", color: "c6" },
+    ], at: 3 }, marks: { items: [
+      { id: "m1", date: "2021-03-01", text: "первый оффер" },
+    ], at: 4 } }; lifeState()`);
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(150);
+    const card = w.document.getElementById("lifeCard");
+
+    /* Выноски есть всегда, но скрыты: линия и кольцо лежат в SVG без
+       класса life-hover, а CSS держит их прозрачными. */
+    const group = card.querySelector("[data-callout]");
+    ok(group, "подписи вехи нет в SVG");
+    ok(group.querySelector(".life-callout-line"), "у вехи нет линии");
+    ok(group.querySelector(".life-callout-ring"), "у вехи нет кольца");
+    ok(group.querySelector(".life-callout-hit"), "у подписи нет зоны наведения");
+    eq(card.querySelectorAll(".life-mark-hit").length, 1, "на сетке нет мишени для кружка вехи");
+    eq(card.querySelectorAll(".life-cell.life-hover").length, 0, "что-то подсвечено до наведения");
+
+    /* Наведение на подпись вехи. */
+    w.eval(`document.querySelector("#lifeCard [data-callout]").dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
+    await sleep(80);
+    ok(card.querySelector(".life-callout.life-hover"), "наведение на подпись не подсветило веху");
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), group.dataset.week, "график не узнал, какая веха активна");
+
+    /* Наведение на мишень у клетки — та же веха. */
+    w.eval(`document.querySelector("#lifeCard .life-mark-hit").dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
+    await sleep(80);
+    ok(card.querySelector(".life-callout.life-hover"), "наведение на клетку не подсветило подпись вехи");
+
+    /* Наведение на подпись эпохи: горит её цвет, остальные недели гаснут. */
+    w.eval(`document.querySelector('#lifeCard [data-band="ep-школа"] .life-band-name').dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
+    await sleep(80);
+    eq(card.querySelector(".life-graph").getAttribute("data-lit"), "c1", "подсветилась не та эпоха");
+    ok(card.querySelector('[data-band="ep-школа"]').classList.contains("life-band-hover"), "подпись эпохи не выделена");
+    eq(card.querySelectorAll(".life-cell.life-hover").length, 0, "для эпохи красятся клетки по одной, а не одним атрибутом");
+    eq(card.querySelector(".life-graph").getAttribute("data-lit-mark"), null, "подсветка вехи не снялась");
+
+    /* Наведение на клетку эпохи тоже её подсвечивает. */
+    w.eval(`document.querySelector('#lifeCard [data-ep="ep-работа"]').dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }))`);
+    await sleep(80);
+    eq(card.querySelector(".life-graph").getAttribute("data-lit"), "c6", "клетка эпохи не подсветила свою эпоху");
+
+    /* Уход с графика всё снимает. */
+    w.eval(`document.querySelector("#lifeCard .life-graph").dispatchEvent(new window.MouseEvent("mouseleave", { bubbles: true }))`);
+    await sleep(80);
+    eq(card.querySelector(".life-graph").getAttribute("data-lit"), null, "подсветка эпохи осталась после ухода");
+    eq(card.querySelectorAll(".life-band-hover").length, 0, "подпись эпохи осталась выделенной");
+
+    /* Подсветка не тормозит: наведение не трогает тысячи клеток. */
+    const ms = w.eval(`(function(){
+      const cells = document.querySelectorAll('#lifeCard [data-ep="ep-школа"]');
+      const t0 = performance.now();
+      for (let i = 0; i < 30; i++) cells[i % cells.length].dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+      return performance.now() - t0;
+    })()`);
+    ok(ms < 900, `наведение слишком медленное: ${Math.round(ms)} мс на 30 движений`);
+
+    /* Узкий режим: выносок нет вовсе — там список под сеткой. */
+    const narrow = w.eval(`lifeGraphHTML({ mode: "narrow", cell: 6, today: "2026-12-05" })`);
+    ok(!/life-svg/.test(narrow), "в узком режиме остался слой выносок");
+  });
+
+  /* ═══════════ §19. ГЕОМЕТРИЯ ОСЕЙ ═══════════ */
+
+  test("стена: возраст стоит вплотную к сетке, выноски левее, кольцо в центре клетки", async () => {
+    const { w } = await boot();
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 0 },
+      marks: { items: [{ id: "m1", date: "2021-03-01", text: "оффер" }], at: 4 } }; lifeState()`);
+    const html = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    const leftPad = Number(/--life-left:(\d+)px/.exec(html)[1]);
+
+    /* Колонка возраста — внутри отступа зоны выносок, то есть вплотную
+       к сетке, а не за 170 px от неё. */
+    const wrapPad = Number(/life-grid-wrap" style="padding-left:(\d+)px/.exec(html)[1]);
+    eq(wrapPad, leftPad, "выноски не сдвинуты левее колонки возраста");
+    ok(/life-week-nums" style="gap:\d+px;padding-left:24px"/.test(html), "номера недель не выровнены с клетками");
+    ok(/life-grid" style="gap:\d+px;padding-left:24px/.test(html), "сетка не выровнена с номерами недель");
+
+    /* Кольцо вехи — ровно в центре своей клетки: X = отступ + возраст +
+       колонка × шаг + половина клетки. */
+    const svg = html.slice(html.indexOf("<svg"), html.indexOf("</svg>"));
+    const ring = /<circle class="life-callout-ring" cx="([\d.]+)" cy="([\d.]+)"/.exec(svg);
+    ok(ring, "кольца нет");
+    const week = w.eval(`markWeekIndex("2021-03-01", "1995-06-15")`);
+    const cell = 12;
+    const pitch = cell + 2;
+    const expectX = leftPad + 24 + (week % 52) * pitch + cell / 2;
+    const expectY = 12 + Math.floor(week / 52) * pitch + cell / 2;
+    eq(Number(ring[1]), expectX, "кольцо не по центру недели по X");
+    eq(Number(ring[2]), expectY, "кольцо не по центру недели по Y");
+    /* Кольцо крупнее клетки — как в «Жизни в неделях». */
+    const r = Number(/r="([\d.]+)" fill="none"/.exec(svg)[1]);
+    ok(r * 2 > cell, `кольцо меньше клетки: ${r}`);
   });
 
 }

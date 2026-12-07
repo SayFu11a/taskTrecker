@@ -2632,6 +2632,67 @@ input::placeholder { color: #626880; }
 .life-callout-text { font-size: 10.5px; fill: var(--text, #e6e8ee); }
 .life-band-name { font-size: 11px; fill: var(--mk, #9aa3b8); }
 
+/* ── наведение: выноска и подсветка эпохи ──
+
+   Подпись вехи видна всегда, а линия и кольцо появляются только когда на
+   подпись (или её кружок на сетке) навели мышь или палец. Иначе десяток
+   вех превращает сетку в клубок диагоналей. */
+.life-callout-hit { fill: transparent; pointer-events: all; cursor: help; }
+.life-mark-hit { fill: transparent; pointer-events: all; cursor: help; }
+.life-callout-line,
+.life-callout-ring,
+.life-callout-dot { opacity: 0; transition: opacity 0.12s ease-out; pointer-events: none; }
+.life-callout-line { stroke-width: 1.2; }
+.life-callout-ring { stroke-width: 1.6; }
+
+.life-callout.life-hover .life-callout-line,
+.life-callout.life-hover .life-callout-ring,
+.life-callout.life-hover .life-callout-dot,
+.life-callout:hover .life-callout-line,
+.life-callout:hover .life-callout-ring,
+.life-callout:hover .life-callout-dot { opacity: 1; }
+.life-callout.life-hover .life-callout-text,
+.life-callout:hover .life-callout-text { fill: #fff; font-weight: 600; }
+.life-callout.life-hover .life-callout-hit,
+.life-callout:hover .life-callout-hit { fill: rgba(255, 255, 255, 0.06); }
+
+/* Клетки эпохи под наведением. Подсветка — один атрибут на графике:
+   .life-graph[data-lit="id"] красит все недели этой эпохи разом. Так
+   наведение не трогает тысячи узлов и не тормозит. Яркость и насыщенность
+   через filter: цвет эпохи остаётся узнаваемым, меняется только его сила. */
+/* Все недели приглушаются, недели выбранной эпохи — наоборот, горят.
+   Цвет эпохи задаёт атрибут data-lit ("c1"…"c8"), то есть ровно тот же
+   класс life-ep-cN, которым уже покрашены клетки. */
+.life-graph[data-lit] .life-cell { filter: brightness(0.75) saturate(0.7); }
+.life-graph[data-lit="c1"] .life-cell.life-ep-c1,
+.life-graph[data-lit="c2"] .life-cell.life-ep-c2,
+.life-graph[data-lit="c3"] .life-cell.life-ep-c3,
+.life-graph[data-lit="c4"] .life-cell.life-ep-c4,
+.life-graph[data-lit="c5"] .life-cell.life-ep-c5,
+.life-graph[data-lit="c6"] .life-cell.life-ep-c6,
+.life-graph[data-lit="c7"] .life-cell.life-ep-c7,
+.life-graph[data-lit="c8"] .life-cell.life-ep-c8 {
+  filter: brightness(1.55) saturate(1.3);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+/* Наведение на веху: остальной график приглушается, а группа вехи,
+   её линия и кольцо — наоборот, видны. Это и есть «указывающая линия»,
+   которая появляется только тогда, когда нужна. */
+.life-graph[data-lit-mark] .life-cell { filter: brightness(0.7) saturate(0.6); }
+.life-graph[data-lit-mark] .life-callout { opacity: 0.35; }
+.life-graph[data-lit-mark] .life-callout.life-hover { opacity: 1; }
+.life-callout.life-hover .life-callout-text { fill: #fff; font-weight: 600; }
+.life-mark.life-hover { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85); transform: scale(1.35); }
+.life-band { cursor: help; }
+.life-band-name { pointer-events: all; }
+.life-band.life-band-hover .life-band-name { fill: #fff; font-weight: 700; }
+.life-band.life-band-hover line { stroke-width: 2.4; }
+/* В узком режиме (телефон) наведения нет: там список под сеткой, поэтому
+   мишени и выноски отключаем, чтобы они не ловили касания зря. */
+.life-graph-narrow .life-mark-hit,
+.life-graph-narrow .life-svg { display: none; }
+
 .life-plot { margin-top: 6px; }
 
 /* Телефонный список вех под сеткой. */
