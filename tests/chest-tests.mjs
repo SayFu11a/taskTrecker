@@ -97,11 +97,18 @@ export function register({ test, eq, ok, boot, sleep, read }) {
     /* Серверное время считаем от часов СТРАНИЦЫ, а не node: в тесте часы
        страницы уже сдвинуты на 12:00 (setClock выше), и «сейчас + час» от
        node оказалось бы в прошлом относительно страницы. */
+    /* Сервер «на час впереди страницы». Сравниваем НЕ с node-Date.now(), а
+       с тем же серверным моментом, который подставили: раньше проверка
+       «поправка больше 30 минут» зависела от времени суток. setClock ставит
+       12:00, и если реальные часы вечерние, сдвиг страницы отрицательный —
+       «сейчас + час» оказывалось в прошлом, и тест падал не из-за кода, а
+       из-за того, во сколько его запустили. */
     const pageNow = w.eval("Date.now()");
-    const iso = new Date(pageNow + 60 * 60 * 1000).toISOString();
+    const serverTarget = pageNow + 60 * 60 * 1000;
+    const iso = new Date(serverTarget).toISOString();
     w.eval(`noteServerNow(${JSON.stringify(iso)})`);
     await sleep(20);
-    ok(w.eval("srvNowMs()") - Date.now() > 30 * 60 * 1000, "поправка серверного времени не применилась");
+    ok(Math.abs(w.eval("srvNowMs()") - serverTarget) < 5000, "поправка серверного времени не применилась");
 
     const itemsAtBefore = w.eval("state.rewards.itemsAt");
     await addRewards(w, [["пицца", "rare"]]);

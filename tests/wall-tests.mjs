@@ -1186,7 +1186,76 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(/life-mark-hit/.test(html), false, "вернулась невидимая мишень life-mark-hit");
   });
 
-  /* ═══════════ §21. ОДНА ФУНКЦИЯ РАЗМЕРА КЛЕТКИ ═══════════ */
+  /* ═══════════ §21. СЛОЙ ПОДСВЕТКИ: ПЕРЕКЛЮЧЕНИЕ И КОНТУР ═══════════ */
+
+  test("стена: подсветка эпохи переключается, а не копится, и гаснет при уходе", async () => {
+    const { w } = await boot();
+    w.eval(`window.PointerEvent = class PointerEvent extends window.MouseEvent {
+      constructor(t, i) { super(t, Object.assign({ bubbles: true, cancelable: true }, i)); this.pointerType = (i && i.pointerType) || "mouse"; }
+    };`);
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [
+      { id: "e1", name: "детство", start: "1995-06-15", color: "c1" },
+      { id: "e2", name: "школа", start: "2001-09-01", color: "c3" },
+      { id: "e3", name: "работа", start: "2020-02-01", color: "c6" },
+    ], at: 3 }, marks: { items: [], at: 0 } }; lifeState()`);
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(150);
+    const card = w.document.getElementById("lifeCard");
+
+    /* Слои не должны копиться: каждый переход включает ровно один, а уход
+       с графика гасит все. Раньше класс жизни добавлялся новой эпохе и не
+       снимался со старой — затемнение по 66 % ложилось слоями, сетка
+       чернела, контур первой эпохи оставался навсегда. Тест #114 этого не
+       ловил: он наводил только на одну эпоху и не смотрел слои после ухода. */
+    const litIds = () => [...card.querySelectorAll(".life-band-layer-on")].map((n) => n.dataset.bandLayer);
+    const hoverBand = (id) => w.eval(`document.querySelector('#lifeCard [data-band="${id}"] .life-band-hit').dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }))`);
+
+    eq(litIds().length, 0, "до наведения что-то подсвечено");
+    for (const id of ["e1", "e2", "e3"]) {
+      hoverBand(id);
+      await sleep(40);
+      eq(litIds().join(","), id, `наведение на ${id}: горит не только она — ${litIds().join(",")}`);
+      eq(card.querySelectorAll(".life-band-hover").length, 1, `наведение на ${id}: выделено несколько подписей`);
+    }
+    /* Назад — тоже ровно один, а не «предыдущий остался». */
+    hoverBand("e1");
+    await sleep(40);
+    eq(litIds().join(","), "e1", "возврат на первую эпоху не переключил слой");
+
+    w.eval(`document.querySelector("#lifeCard .life-graph").dispatchEvent(new window.PointerEvent("pointerleave", { bubbles: true }))`);
+    await sleep(60);
+    eq(litIds().length, 0, "после ухода с графика слои остались гореть");
+    eq(card.querySelectorAll(".life-band-hover").length, 0, "после ухода подпись осталась выделенной");
+
+    /* Контур эпохи — ОДИН замкнутый многоугольник, а не рамка вокруг каждой
+       строки: именно отдельные прямоугольники на каждую строку и обводились,
+       давая «штуки» поперёк графика. */
+    const m = JSON.parse(w.eval(`JSON.stringify(lifeMetrics({ mode: "card", cell: 12 }))`));
+    const outline = w.eval(`lifeBandOutline(324, 1290, ${JSON.stringify(m)}, 12)`);
+    eq(outline.split("M").length - 1, 1, "в контуре эпохи больше одного подпути");
+    ok(outline.trim().endsWith("Z"), "контур не замкнут");
+    /* Многолетняя эпоха: 8 вершин лесенки (верх, правый спуск, низ, левый
+       подъём), из них первая задаётся буквой M, значит 7 отрезков L. */
+    eq(outline.split("L").length - 1, 7, `контур многострочной эпохи не из 8 вершин: ${outline.split("L").length - 1} отрезков`);
+    /* Одна строка — простой прямоугольник из 4 точек. */
+    const oneRow = w.eval(`lifeBandOutline(52, 104, ${JSON.stringify(m)}, 12)`);
+    eq(oneRow.split("L").length - 1, 3, "эпоха в одну строку должна быть прямоугольником из 4 вершин (M + 3 L)");
+    /* Границы идут по середине зазора, а не по краю клетки: контур не
+       липнет к клеткам и не залезает в соседнюю эпоху. */
+    ok(/M210 25L936 25/.test(oneRow), `контур не по границам сетки: ${oneRow}`);
+
+    /* Затемнение использует тот же контур (дырка внутри), а не набор
+       прямоугольников по строкам: иначе зазоры внутри эпохи остаются
+       тёмными полосками. */
+    const html = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    const shade = /class="life-band-shade" d="([^"]+)"/.exec(html)[1];
+    eq(shade.split("M").length - 1, 2, "в затемнении не два подпути (фон и дырка эпохи)");
+    ok(shade.includes("H"), "затемнение не замкнуто по внешнему прямоугольнику");
+  });
+
+  /* ═══════════ §22. ОДНА ФУНКЦИЯ РАЗМЕРА КЛЕТКИ ═══════════ */
 
   test("стена: размер клетки считается одной функцией, а не копиями чисел", async () => {
     const { w } = await boot();

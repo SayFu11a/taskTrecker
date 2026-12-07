@@ -965,11 +965,8 @@ function lifeFullGraphHTML() {
    Геометрия общая: SVG-слой поверх левой зоны, строк сетки и правой зоны.
    Ничего не дублируется — различаются только параметры раскладки.
 */
-/* Лесенка недель эпохи для слоя подсветки: путь по клеткам from..to-1,
-   прямоугольниками по строкам. Первая строка — с колонки from%52 до конца
-   (или до to, если эпоха кончается в той же строке), средние — целиком,
-   последняя — до колонки (to-1)%52 включительно.
-   Возвращает SVG-путь в координатах сцены. */
+/* Лесенка недель эпохи для слоя подсветки: прямоугольниками по строкам.
+   Нужна для заливки — каждая строка отдельным замкнутым контуром. */
 function lifeBandPath(from, to, m, numH) {
   const colOf = (n) => n % LIFE_WEEKS_PER_YEAR;
   const rowOf = (n) => Math.floor(n / LIFE_WEEKS_PER_YEAR);
@@ -990,6 +987,64 @@ function lifeBandPath(from, to, m, numH) {
   }
   return parts.join("");
 }
+
+/* Один многоугольник по ВНЕШНЕМУ контуру эпохи — для обводки и для
+   дырки в затемнении.
+
+   Отдельные прямоугольники на каждую строку обводились каждый сам по
+   себе: получалась рамка вокруг каждой строки — те самые «штуки» на
+   экране, а не контур эпохи. Здесь граница обходится один раз: верх
+   первой строки, ступеньки по правому краю, низ последней, ступеньки по
+   левому. Границы проходят по середине зазора между клетками, поэтому
+   контур не липнет к клеткам и не залезает в соседнюю эпоху. */
+function lifeBandOutline(from, to, m, numH) {
+  const colOf = (n) => n % LIFE_WEEKS_PER_YEAR;
+  const rowOf = (n) => Math.floor(n / LIFE_WEEKS_PER_YEAR);
+  /* Граница по c-й колонке: середина зазора, а по краям — край сетки. */
+  const X = (c) => (c <= 0 ? m.gridX : c >= LIFE_WEEKS_PER_YEAR ? m.gridRight : m.gridX + c * m.pitch - m.gap / 2);
+  const Y = (r) => (r <= 0 ? numH : numH + r * m.pitch - m.gap / 2);
+  const r1 = rowOf(from);
+  const r2 = rowOf(Math.max(from, to - 1));
+  const L1 = colOf(from);
+  const R2 = colOf(to - 1);
+  const pts = [];
+  if (r1 === r2) {
+    pts.push([X(L1), Y(r1)], [X(R2 + 1), Y(r1)], [X(R2 + 1), Y(r2 + 1)], [X(L1), Y(r2 + 1)]);
+  } else {
+    pts.push(
+      [X(L1), Y(r1)],
+      [X(LIFE_WEEKS_PER_YEAR), Y(r1)],
+      [X(LIFE_WEEKS_PER_YEAR), Y(r2)],
+      [X(R2 + 1), Y(r2)],
+      [X(R2 + 1), Y(r2 + 1)],
+      [X(0), Y(r2 + 1)],
+      [X(0), Y(r1 + 1)],
+      [X(L1), Y(r1 + 1)],
+    );
+  }
+  const n = (v) => Math.round(v * 100) / 100;
+  return pts.map((p, i) => `${i ? "L" : "M"}${n(p[0])} ${n(p[1])}`).join("") + "Z";
+}
+
+/*
+   Разметка графика.
+
+   mode = "card"   — то, что видно в профиле: оси, сетка, подписи эпох
+                     справа и выноски вех слева. Клетка считается от
+                     ширины карточки.
+   mode = "narrow" — телефон: без выносок, у вехи кружок с номером, список
+                     под сеткой.
+   mode = "full"   — оверлей на весь экран: крупная клетка, те же выноски
+                     и подписи на любой ширине, прокрутка в обе стороны.
+
+   Геометрия общая: SVG-слой поверх левой зоны, строк сетки и правой зоны.
+   Ничего не дублируется — различаются только параметры раскладки.
+*/
+/* Лесенка недель эпохи для слоя подсветки: путь по клеткам from..to-1,
+   прямоугольниками по строкам. Первая строка — с колонки from%52 до конца
+   (или до to, если эпоха кончается в той же строке), средние — целиком,
+   последняя — до колонки (to-1)%52 включительно.
+   Возвращает SVG-путь в координатах сцены. */
 
 /*
    Разметка графика.
@@ -1118,12 +1173,16 @@ function lifeGraphHTML(opts) {
     ? `<g class="life-band-layers">
         ${bands
           .map((b) => {
-            const path = lifeBandPath(b.from, Math.min(b.to, grid.total), m, numH);
-            if (!path) return "";
+            const toWeek = Math.min(b.to, grid.total);
+            const outline = lifeBandOutline(b.from, toWeek, m, numH);
+            if (!outline) return "";
+            /* Дырка в затемнении — по тому же контуру, что и обводка: тогда
+               тёмными остаются только недели вне эпохи, а зазоры внутри неё
+               не превращаются в тёмные полоски. */
             const full = `M0 0H${m.width}V${height}H0z`;
             return `<g class="life-band-layer" data-band-layer="${escapeHtml(b.id)}" style="--mk: var(--life-${b.color})">
-              <path class="life-band-shade" d="${full}${path}" fill-rule="evenodd" />
-              <path class="life-band-outline" d="${path}" />
+              <path class="life-band-shade" d="${full}${outline}" fill-rule="evenodd" />
+              <path class="life-band-outline" d="${outline}" />
             </g>`;
           })
           .join("")}
@@ -1455,6 +1514,11 @@ function bindLifeHover(root) {
       else g.removeAttribute("data-lit-band");
     });
     root.querySelectorAll(".life-band-hover").forEach((n) => n.classList.remove("life-band-hover"));
+    /* Слой подсветки снимаем СО ВСЕХ эпох, а не только добавляем новой.
+       Без этого каждый переход накапливал включённые слои: затемнение по
+       66 % ложилось друг на друга, сетка чернела, а контур старой эпохи
+       оставался — и всё это не гасло даже после ухода с графика. */
+    root.querySelectorAll(".life-band-layer-on").forEach((n) => n.classList.remove("life-band-layer-on"));
     if (id) {
       const b = root.querySelector(`[data-band="${cssEsc(id)}"]`);
       if (b) b.classList.add("life-band-hover");
