@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 /* Корень репозитория — рядом с этим файлом, чтобы тесты работали из любого места. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") + path.sep;
-export const FILES = ["data.js","quotes.js","namaz.js","sound.js","achievements.js","sync.js","timersync.js","tabsync.js","push.js","app.js","diary.js","levels.js","daystart.js","chest.js","evening.js","glass.js"];
+export const FILES = ["data.js","quotes.js","namaz.js","sound.js","achievements.js","sync.js","timersync.js","tabsync.js","push.js","app.js","diary.js","levels.js","daystart.js","chest.js","evening.js","wall.js","glass.js"];
 
 /* ───── сервер ───── */
 export function makeServer(clockRef = null) {
@@ -22,6 +22,7 @@ export function makeServer(clockRef = null) {
     noDayStartColumn: false, // true — база без миграции 20261124: settings.upsert падает на day_start_at
     noRewardsColumn: false,  // true — база без миграции 20261126: settings.upsert падает на rewards
     noDayPlanColumn: false,  // true — база без миграции 20261128: settings.upsert падает на day_plan
+    noLifeColumn: false,     // true — база без миграции 20261202: settings.upsert падает на life
     calls: [],             // [{ name, at, args }]
     latency: 40,
     skewRef: clockRef || { skew: 0 },
@@ -163,6 +164,9 @@ export function makeServer(clockRef = null) {
             }
             if (S.noDayPlanColumn && row && Object.prototype.hasOwnProperty.call(row, "day_plan")) {
               return { error: { code: "PGRST204", message: "Could not find the 'day_plan' column of 'settings' in the schema cache" } };
+            }
+            if (S.noLifeColumn && row && Object.prototype.hasOwnProperty.call(row, "life")) {
+              return { error: { code: "PGRST204", message: "Could not find the 'life' column of 'settings' in the schema cache" } };
             }
             S.settings = row;
           }

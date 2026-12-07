@@ -514,6 +514,11 @@ eveningSuite.register({ test, eq, ok, boot, sleep, read });
 const functionSuite = await import("./function-tests.mjs");
 functionSuite.register({ test, eq, ok });
 
+/* ═══════════ 10. СТЕНА ПРОГРЕССА ═══════════ */
+
+const wallSuite = await import("./wall-tests.mjs");
+wallSuite.register({ test, eq, ok, boot, sleep, read });
+
 /* ─────────── запуск ─────────── */
 (async () => {
   /* ONLY=3,13 — прогнать только эти тесты (отладка); без переменной идут все */

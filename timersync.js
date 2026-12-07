@@ -664,13 +664,14 @@ function srvElapsedMin() {
               day_start_at: state.dayStartAt || {},
               rewards: state.rewards || {},
               day_plan: state.dayPlan || {},
+              life: state.life || {},
               updated_at: new Date().toISOString(),
             };
         delete row.namaz;
 
         let skip = [];
         let error = null;
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
           const send = { ...row };
           skip.forEach((col) => delete send[col]);
           const { error: err } = await sb.from("settings").upsert(send, { onConflict: "user_id" });
@@ -689,6 +690,10 @@ function srvElapsedMin() {
           }
           if (typeof isMissingColumn === "function" && isMissingColumn(error, "day_plan") && !skip.includes("day_plan")) {
             skip = [...skip, "day_plan"];
+            continue;
+          }
+          if (typeof isMissingColumn === "function" && isMissingColumn(error, "life") && !skip.includes("life")) {
+            skip = [...skip, "life"];
             continue;
           }
           break;
@@ -750,10 +755,17 @@ function srvElapsedMin() {
           state.dayPlan = r.merged;
           dayPlanLocalWon = r.localWon;
         }
+        /* Дата рождения: побеждает более позднее at. Свою свежую досылаем. */
+        let lifeLocalWon = false;
+        if (data.life && typeof data.life === "object" && !Array.isArray(data.life)) {
+          const r = mergeLife(state.life || {}, data.life);
+          state.life = r.merged;
+          lifeLocalWon = r.localWon;
+        }
         /* Наша метка раньше серверной или наш список наград свежее — это надо
            дослать, и снимок «уже отправлено» обновлять нельзя: иначе
            отправлять будет нечего. */
-        if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon) {
+        if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon || lifeLocalWon) {
           if (typeof syncSoon === "function") syncSoon();
         } else if (typeof noteSettingsPushed === "function") {
           noteSettingsPushed();

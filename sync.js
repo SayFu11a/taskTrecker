@@ -686,6 +686,122 @@ async function pushAll({ all = false } = {}) {
   if (typeof clearDirtyDays === "function") clearDirtyDays(rows.map((r) => r.date), sentVersions);
 }
 
+/* Жизнь: дата рождения, эпохи и вехи. Три независимые части, каждая со
+   своим at — правка эпох не должна перебивать более свежую дату рождения
+   с другого устройства, и наоборот. Побеждает более позднее at своей части;
+   при равенстве и при отсутствии серверной части — наша (иначе каждый pull
+   перетирал бы локальную правку серверной копией).
+   localWon = true, если хоть одна часть осталась за нами: тогда её надо
+   дослать. Старые данные без epochs и marks считаются пустыми списками. */
+function mergeLife(local, remote) {
+  const a = local && typeof local === "object" ? local : {};
+  const b = remote && typeof remote === "object" ? remote : {};
+
+  const time = (v) => {
+    const t = Number(v);
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  };
+  const birth = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
+
+  /* Список: валидные записи с уникальными id. Сервер мог отдать мусор. */
+  const list = (v, check) => (Array.isArray(v) ? v.filter((it) => it && typeof it === "object" && check(it)) : []);
+  const epochOk = (e) => typeof e.id === "string" && typeof e.name === "string" && typeof e.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.start);
+  const markOk = (m) => typeof m.id === "string" && typeof m.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(m.date);
+
+  const partIn = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+
+  let localWon = false;
+
+  /* ── дата рождения ── */
+  const atA = time(a.at);
+  const atB = time(b.at);
+  const hasA = Boolean(birth(a.birth));
+  const hasB = Boolean(birth(b.birth));
+  let birthRec;
+  if (hasA && !hasB) {
+    birthRec = { birth: birth(a.birth), at: atA };
+    localWon = true;
+  } else if (hasB && !hasA) {
+    birthRec = { birth: birth(b.birth), at: atB };
+  } else if (!hasA && !hasB) {
+    birthRec = { birth: "", at: Math.max(atA, atB) };
+  } else if (atB > atA) {
+    birthRec = { birth: birth(b.birth), at: atB };
+  } else {
+    birthRec = { birth: birth(a.birth), at: atA };
+    localWon = true;
+  }
+
+  /* ── списки: эпохи и вехи — по тому же правилу, но со своим at ── */
+  const mergePart = (name, check) => {
+    const pa = partIn(a[name]);
+    const pb = partIn(b[name]);
+    const ta = time(pa.at);
+    const tb = time(pb.at);
+    const ia = list(pa.items, check);
+    const ib = list(pb.items, check);
+
+    /* at нет ни там ни там — списки сливаем по id, иначе потеряем записи,
+       добавленные до появления этой версии. */
+    if (!ta && !tb) {
+      const seen = new Set();
+      const items = [];
+      [...ia, ...ib].forEach((it) => {
+        if (seen.has(it.id)) return;
+        seen.add(it.id);
+        items.push(it);
+      });
+      if (items.length && ia.length) localWon = true;
+      return { items, at: 0 };
+    }
+
+    if (tb > ta) return { items: ib, at: tb };
+    if (ta > tb) {
+      if (ia.length || ib.length) localWon = true;
+      return { items: ia, at: ta };
+    }
+    /* Равное время: наша версия, но записи сервера, которых у нас нет,
+       не выбрасываем — они могли прийти с другого устройства. */
+    const seen = new Set(ia.map((it) => it.id));
+    const extra = ib.filter((it) => !seen.has(it.id));
+    const items = [...ia, ...extra];
+    if (extra.length || ia.length || ib.length) localWon = true;
+    return { items, at: ta };
+  };
+
+  const epochs = mergePart("epochs", epochOk);
+  const marks = mergePart("marks", markOk);
+
+  /* ── горизонт жизни ──
+     Своё поле и своя метка времени (yearsAt): «74 года» и «дата рождения» —
+     разные решения, и правка одного не должна перебивать свежее другое.
+     Диапазон тот же, что у поля в карточке; мусор за горизонт не считаем. */
+  const horizon = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && Number.isInteger(n) && n >= 60 && n <= 100 ? n : 0;
+  };
+  const yaA = time(a.yearsAt);
+  const yb = time(b.yearsAt);
+  const hA = horizon(a.years);
+  const hB = horizon(b.years);
+  let horizonRec;
+  if (hA && !hB) {
+    horizonRec = { years: hA, yearsAt: yaA };
+    localWon = true;
+  } else if (hB && !hA) {
+    horizonRec = { years: hB, yearsAt: yb };
+  } else if (!hA && !hB) {
+    horizonRec = { yearsAt: Math.max(yaA, yb) };
+  } else if (yb > yaA) {
+    horizonRec = { years: hB, yearsAt: yb };
+  } else {
+    horizonRec = { years: hA, yearsAt: yaA };
+    localWon = true;
+  }
+
+  return { merged: { ...birthRec, ...horizonRec, epochs, marks }, localWon };
+}
+
 /* Настройки — отдельная строка. Отправляем, только если они реально
    менялись с прошлой удачной отправки: раньше каждый проход сверки слал
    settings.upsert с тем же содержимым, и триггер двигал updated_at. */
@@ -703,6 +819,7 @@ function settingsSnapshot() {
     day_start_at: state.dayStartAt || {},
     rewards: state.rewards || {},
     day_plan: state.dayPlan || {},
+    life: state.life || {},
   });
 }
 
@@ -765,6 +882,8 @@ function settingsRow(userId, skip = []) {
     rewards: state.rewards || {},
     /* План на завтра: ключ — день записи, план — на следующий. */
     day_plan: state.dayPlan || {},
+    /* Дата рождения: { birth, at }. Пустой объект — не введена. */
+    life: state.life || {},
     updated_at: new Date().toISOString(),
   };
   skip.forEach((col) => delete row[col]);
@@ -777,9 +896,10 @@ async function pushSettings({ force = false } = {}) {
   try {
     let skip = [];
     let error = null;
-    /* До трёх попыток: без day_start_at, без rewards, без обеих.
-       Порядок проверок — по одной колонке за раз, чтобы понять, чего нет. */
-    for (let attempt = 0; attempt < 4; attempt++) {
+    /* До четырёх повторов: по одной отсутствующей колонке за раз —
+       day_start_at, rewards, day_plan, life. Каждая новая колонка не должна
+       мешать сохранению остального. */
+    for (let attempt = 0; attempt < 5; attempt++) {
       const { error: err } = await sb.from("settings").upsert(settingsRow(session.user.id, skip), { onConflict: "user_id" });
       error = err;
       if (!error) {
@@ -799,6 +919,11 @@ async function pushSettings({ force = false } = {}) {
       if (isMissingColumn(error, "day_plan") && !skip.includes("day_plan")) {
         skip = [...skip, "day_plan"];
         console.warn("Настройки без day_plan: в базе нет колонки, повторяю");
+        continue;
+      }
+      if (isMissingColumn(error, "life") && !skip.includes("life")) {
+        skip = [...skip, "life"];
+        console.warn("Настройки без life: в базе нет колонки, повторяю");
         continue;
       }
       break;
@@ -865,11 +990,19 @@ async function pullSettings() {
       state.dayPlan = r.merged;
       dayPlanLocalWon = r.localWon;
     }
+    /* Дата рождения: побеждает более позднее at. Если наша свежее (или
+       сервер её не знает) — её надо дослать. */
+    let lifeLocalWon = false;
+    if (data.life && typeof data.life === "object" && !Array.isArray(data.life)) {
+      const r = mergeLife(state.life || {}, data.life);
+      state.life = r.merged;
+      lifeLocalWon = r.localWon;
+    }
     /* Наша метка раньше серверной (или сервер этой даты не знает), либо наш
        список наград свежее — это надо дослать. Снимок «уже отправлено» здесь
        НЕ обновляем: иначе pushSettings решит, что отправлять нечего, и правка
        останется только на устройстве. */
-    if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon) {
+    if (dayStartLocalWon || rewardsLocalWon || dayPlanLocalWon || lifeLocalWon) {
       if (typeof syncSoon === "function") syncSoon();
     } else {
       /* то, что пришло с сервера, повторно отправлять не нужно */
