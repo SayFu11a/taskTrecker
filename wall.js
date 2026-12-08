@@ -121,10 +121,15 @@ function lifeId(prefix) {
 
 /* Палитра из восьми цветов. Порядок — от спокойных к ярким; цвет хранится
    в записи эпохи (color: "c3"), поэтому тема может его перекрашивать. */
-const LIFE_PALETTE = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
+/* Двенадцать цветов, а не восемь: у реального человека эпох бывает 11, и
+   при восьми «Чил» совпадал с «Ранними годами», «HR» — с «Начальной
+   школой». Старые данные с c1–c8 остаются валидными — набор только
+   расширился, ничего не переименовано. */
+const LIFE_PALETTE = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12"];
 const LIFE_COLOR_NAMES = {
   c1: "лазурь", c2: "бирюза", c3: "зелёный", c4: "олива",
   c5: "янтарь", c6: "коралл", c7: "роза", c8: "лиловый",
+  c9: "индиго", c10: "шалфей", c11: "терракота", c12: "сирень",
 };
 
 function addEpoch(name, start, color) {
@@ -148,9 +153,13 @@ function sortedEpochs() {
   return lifeEpochs().slice().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
 }
 
-/* Какая эпоха действует в этот день. Эпоха покрывает дни от своего начала
-   до начала следующей по порядку (не включая). Если эпохи начинаются в один
-   день — побеждает та, что раньше в списке после сортировки (устойчиво).
+/* Какая эпоха действует в этот ДЕНЬ — вопрос отдельный от «какая эпоха
+   у этой недели на сетке». Нужен форме, списку и легенде: там человек
+   вводит дату и ждёт, что она попадёт в эпоху по календарю. Для сетки
+   есть lifeBandAtWeek: неделя — не день, и правило у неё своё (from ≤ n
+   < to). Смешивать их нельзя: именно из смешения и выросло расхождение
+   «чужая клетка в рамке».
+
    Возвращает { epoch, index } или null. */
 function epochAt(dateKey, epochs) {
   const list = epochs || sortedEpochs();
@@ -162,13 +171,12 @@ function epochAt(dateKey, epochs) {
   return found;
 }
 
-/* Цвет дня по эпохам: прожитые — полным цветом, будущие — бледным.
-   Эпоха, начавшаяся в будущем, не красит ничего (иначе весь «хвост»
-   календаря был бы закрашен ещё не наступившим цветом). */
+/* Цвет ДНЯ по эпохам. Для сетки не используется — там lifeGrid спрашивает
+   полосы по номеру недели. Оставлен как обёртка для тех, кто работает с
+   датами (формы, легенда), чтобы у дня было ровно одно правило. */
 function epochCell(dateKey, today, epochs) {
   const hit = epochAt(dateKey, epochs);
   if (!hit) return null;
-  /* id эпохи нужен наведению: по нему подсвечиваются все её недели. */
   return { color: hit.epoch.color, id: hit.epoch.id, future: dateKey > today };
 }
 
@@ -385,35 +393,96 @@ function isoToUtc(key) {
    У каждой клетки есть дата начала недели (born + n × 7 дней) — по ней
    красятся эпохи и ставятся вехи; без неё пришлось бы считать обратно
    от «сегодня» и путаться на краях. */
-function lifeGrid(birth, today, horizon) {
+/* ─────────── полосы эпох: единственное правило ───────────
+
+   Раньше правил было два, и они расходились на одну клетку на каждой
+   границе: цвет клетки брался по ДАТЕ начала недели (epochAt: e.start <= key),
+   а рамка и затемнение — по НОМЕРУ недели, содержащей дату начала. Если
+   эпоха начиналась в середине недели (а это почти всегда), клетка на
+   границе красилась цветом прошлой эпохи, но входила в диапазон новой:
+   чужая клетка внутри рамки, а у прошлой эпохи цветная клетка вне её
+   рамки. Ховер по сетке (lifeBandAtWeek) работал по второму правилу и
+   подсвечивал не ту эпоху, чей цвет у клетки.
+
+   Теперь правило одно: неделя n принадлежит эпохе, если from ≤ n < to,
+   где from/to — номера недель из lifeGraphBands(). И раскраска, и рамка,
+   и ховер спрашивают одно и то же: lifeBandAtWeek. */
+
+/* Какая эпоха действует в эту неделю: from ≤ n < to. */
+function lifeBandAtWeek(bands, week) {
+  if (week === null || week === undefined) return null;
+  for (const b of bands || []) {
+    if (week >= b.from && week < b.to) return b;
+  }
+  return null;
+}
+
+/* Полосы эпох в номерах недель: полуинтервал [from, to).
+
+   to — первая неделя, которая уже не эта эпоха: у очередной эпохи это её
+   from, у последней — неделя после сегодняшней (дальше будущее, его
+   подписывать нечем). Эпоха, начавшаяся до рождения, прижимается к 0:
+   иначе markWeekIndex вернул бы null и она пропала бы вовсе. */
+function lifeGraphBands(birth, total, today, epochs) {
+  if (!isIsoDate(birth) || !(total > 0)) return [];
+  const list = epochs || sortedEpochs();
+  const todayWeek = markWeekIndex(today, birth);
+  const colorOf = (e) => (LIFE_PALETTE.includes(e.color) ? e.color : LIFE_PALETTE[0]);
+  return list
+    .map((e, i) => {
+      const startWeek = markWeekIndex(e.start, birth);
+      /* Дата до рождения (или битая) — начало эпохи не влезает в сетку по
+         номеру недели, но сама эпоха действует с нулевой недели. */
+      const from = startWeek === null ? (isIsoDate(e.start) && isoToUtc(e.start) !== null && isoToUtc(e.start) < isoToUtc(birth) ? 0 : null) : startWeek;
+      if (from === null || from >= total) return null;
+      const next = list[i + 1];
+      /* Последняя эпоха тянется до конца сетки, а НЕ до сегодняшнего дня:
+         иначе весь «хвост» жизни остался бы без цвета, хотя это ровно те
+         недели, которые уже размечены последней начавшейся эпохой. Бледным
+         их делает флаг future у клетки, а не обрезка диапазона. */
+      let to = next ? markWeekIndex(next.start, birth) : total;
+      if (to === null) to = total;
+      if (to <= from) return null;
+      return { id: e.id, name: e.name, color: colorOf(e), from, to: Math.min(to, total) };
+    })
+    .filter(Boolean);
+}
+
+function lifeGrid(birth, today, horizon, bandsIn) {
   const yearsCount = clampYears(horizon || lifeYears());
   const lived = lifeWeeksLived(birth, today, yearsCount);
   const total = yearsCount * LIFE_WEEKS_PER_YEAR;
   const born = isoToUtc(birth);
-  const epochs = sortedEpochs();
+  /* Полосы считаем ЗДЕСЬ, если их не передали: цвет клетки и её рамка
+     обязаны считаться по одному правилу. Передача параметром — чтобы
+     lifeGraphModel не считал то же самое второй раз. */
+  const bands = bandsIn || lifeGraphBands(birth, total, today);
+  const todayUtc = isoToUtc(today || todayKey());
   const years = [];
   for (let y = 0; y < yearsCount; y++) {
     const cells = [];
     for (let w = 0; w < LIFE_WEEKS_PER_YEAR; w++) {
       const n = y * LIFE_WEEKS_PER_YEAR + w;
       const key = born === null ? null : isoFromUtc(born + n * 7 * 86_400_000);
-      /* Цвет эпохи считаем здесь же: клетка сама знает, в какой цвет её
-         красить и полным или бледным. Иначе пришлось бы ещё раз проходить
-         по эпохам в шаблоне и держать две копии правил. */
-      const ep = key ? epochCell(key, today, epochs) : null;
+      /* Неделя → эпоха по номеру недели, тем же, которым нарисована рамка.
+         Никаких сравнений дат: они и давали расхождение на границе. */
+      const band = lifeBandAtWeek(bands, n);
+      /* Бледным рисуем только будущее. Неделя после сегодняшней, но до
+         начала следующей эпохи, остаётся цветом последней начавшейся. */
+      const future = band !== null && todayUtc !== null && born !== null && born + n * 7 * 86_400_000 > todayUtc;
       cells.push({
         n,
         key,
         lived: n < lived,
         current: n === lived && lived < total,
-        epoch: ep ? ep.color : null,
-        epochBand: ep ? ep.id : null,
-        future: ep ? ep.future : false,
+        epoch: band ? band.color : null,
+        epochBand: band ? band.id : null,
+        future,
       });
     }
     years.push(cells);
   }
-  return { lived, total, years };
+  return { lived, total, years, bands };
 }
 
 /* Обратно из миллисекунд UTC в ключ «YYYY-MM-DD». */
@@ -512,7 +581,10 @@ const LIFE_NUM_H = 12; /* строка номеров недель */
    подпись может быть уже, клетки — нет. */
 const LIFE_CALLOUT_W = { card: 170, full: 190 };
 const LIFE_CALLOUT_W_TIGHT = 170;
-const LIFE_BAND_W = 120; /* зона подписей эпох справа */
+/* Зона подписей эпох справа. 150, а не 120: подпись теперь горизонтальная
+   и должна читаться в одну-две строки, а на 120 px влезало 18 знаков и
+   «Свободное плавание» резалось до невнятного. */
+const LIFE_BAND_W = 150;
 const LIFE_SCENE_PAD = 4; /* поле сцены, чтобы подписи не липли к краю */
 
 function lifeMetrics(opts) {
@@ -709,6 +781,120 @@ function hitsRect(a, b) {
   return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
 }
 
+/* ─────────── раскладка подписей эпох справа ───────────
+
+   Раньше подпись каждой эпохи ставилась в середину её полосы, и никакой
+   раскладки не было — в отличие от подписей вех слева, где есть
+   calloutLayout. Короткие эпохи («Доставка», «Чил», «HR», «Поиск работы»)
+   цепляются за одну-две строки сетки, поэтому получали одинаковый midY и
+   ложились друг на друга. Теперь подписи горизонтальные и разводятся по
+   вертикали тем же приёмом, что и слева: целимся в середину своей полосы,
+   а при столкновении уезжаем вниз. Места хватает — справа пустое будущее.
+
+   Как и calloutLayout, функция чистая: получает полосы и метрики, отдаёт
+   готовые прямоугольники. Это позволяет проверять раскладку тестами —
+   вёрстку jsdom всё равно не считает. */
+function bandLabelLayout(bands, metrics, opts) {
+  const o = opts || {};
+  const m = metrics || {};
+  const gap = o.minGap === undefined ? 4 : Number(o.minGap);
+  const lineH = Number(o.lineHeight) || 13;
+  const maxLines = Math.min(2, Number(o.maxLines) || 2);
+  /* Знаков в строке: шрифт 11 px, кириллица шире латиницы. Оценка 6.6 px
+     на знак — по ней и переносим; неточность в пару знаков не страшна,
+     потому что подписи разведены и не перекрываются. */
+  const perChar = Number(o.charWidth) || 6.6;
+  const width = Number(o.width) || 140;
+  const maxChars = Math.max(6, Math.floor((width - 14) / perChar));
+  const padX = 4;
+  const padY = 3;
+
+  const wrap = (text) => {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    const out = [];
+    let cur = "";
+    for (const word of words) {
+      const next = cur ? cur + " " + word : word;
+      if (next.length > maxChars && cur) {
+        out.push(cur);
+        cur = word;
+      } else cur = next;
+    }
+    if (cur) out.push(cur);
+    if (!out.length) return [""];
+    if (out.length > maxLines) {
+      const kept = out.slice(0, maxLines);
+      kept[maxLines - 1] = kept[maxLines - 1].replace(/[\s.,]+$/, "") + "…";
+      return kept;
+    }
+    return out;
+  };
+
+  const list = (Array.isArray(bands) ? bands : [])
+    .map((b) => {
+      const from = Number(b.from);
+      const to = Number(b.to);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
+      /* Якорь — середина полосы по строкам сетки: за неё подпись и цепляется
+         выноской. */
+      const firstRow = Math.floor(from / LIFE_WEEKS_PER_YEAR);
+      const lastRow = Math.floor((to - 1) / LIFE_WEEKS_PER_YEAR);
+      const anchorY = m.numH + ((firstRow + lastRow + 1) / 2) * m.rowH - m.rowH / 2;
+      const lines = wrap(b.name);
+      const h = lines.length * lineH + padY * 2;
+      return { id: b.id, name: b.name, color: b.color, from, to, anchorY, lines, h };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.anchorY - b.anchorY || a.from - b.from);
+
+  /* Проход сверху вниз: подпись не может начинаться выше конца предыдущей.
+     Так гарантируется, что прямоугольники не пересекаются никогда — это
+     свойство самого алгоритма, а не надежда на удачные числа. */
+  const placed = [];
+  let cursor = m.numH;
+  list.forEach((it) => {
+    const y = Math.max(it.anchorY - it.h / 2, cursor);
+    placed.push({ ...it, y });
+    cursor = y + it.h + gap;
+  });
+
+  /* Если низ вылез за сцену — приподнимаем весь столбец, а не ломаем
+     порядок. Опуститься ниже сетки подписи всё равно некуда. */
+  const sceneH = Number(o.sceneH) || 0;
+  if (sceneH > 0 && placed.length) {
+    const overflow = placed[placed.length - 1].y + placed[placed.length - 1].h - sceneH;
+    if (overflow > 0) {
+      const shift = Math.min(overflow, Math.max(0, placed[0].y - m.numH));
+      if (shift > 0) placed.forEach((p) => (p.y -= shift));
+    }
+  }
+
+  /* x — от правого края сетки: плашка подписи начинается сразу за ним. */
+  const x = Number(o.x) || m.gridRight || 0;
+  return placed.map((p) => ({
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    from: p.from,
+    to: p.to,
+    lines: p.lines,
+    x,
+    y: p.y,
+    w: width,
+    h: p.h,
+    anchorY: p.anchorY,
+    /* Выноска: от правого края сетки на уровне середины полосы к левому
+       краю плашки. Если подпись сдвинута вниз, это диагональ — она и
+       объясняет, к какой полосе относится подпись. */
+    leader: {
+      x1: x,
+      y1: p.anchorY,
+      x2: x,
+      y2: p.y + p.h / 2,
+    },
+  }));
+}
+
 /* ─────────── интерфейс ─────────── */
 
 const WALL_CARD_ID = "wallCard";
@@ -870,31 +1056,11 @@ function lifeColorFor(id) {
 /* Данные графика: строки недель, эпохи с диапазоном, вехи с неделями.
    Всё считается здесь один раз — и для карточки, и для полного режима. */
 function lifeGraphModel(birth, today, horizon) {
+  /* bands живут в сетке: она уже посчитала их тем же вызовом, которым
+     красит клетки. Вторая копия здесь и была источником расхождения. */
   const grid = lifeGrid(birth, today, horizon);
-  const epochs = sortedEpochs();
-  const colorOf = (e) => (LIFE_PALETTE.includes(e.color) ? e.color : LIFE_PALETTE[0]);
+  const bands = grid.bands || [];
   const todayWeek = markWeekIndex(today, birth);
-
-  /* Диапазон эпохи — полуинтервал [from, to): to — первая неделя, которая
-     уже не эта эпоха. У школы это неделя начала универа, у последней эпохи —
-     сегодняшняя неделя (дальше будущее, его не подписываем). Так диапазоны
-     стыкуются без арифметики ±1, а рисование вычитает единицу там, где
-     нужна последняя клетка. */
-  const bands = epochs
-    .map((e, i) => {
-      const from = markWeekIndex(e.start, birth);
-      if (from === null) return null;
-      const next = epochs[i + 1];
-      /* У следующей эпохи to — неделя её начала, у последней — неделя
-         после сегодняшней: обе величины уже «до, не включая». */
-      let to = next ? markWeekIndex(next.start, birth) : todayWeek === null ? null : todayWeek + 1;
-      if (to === null) to = grid.total;
-      /* Нулевой и отрицательный диапазон не рисуем: эпоха началась позже
-         сегодняшнего дня, её недель на сетке ещё нет. */
-      if (to <= from) return null;
-      return { id: e.id, name: e.name, color: colorOf(e), from, to: Math.min(to, grid.total) };
-    })
-    .filter(Boolean);
 
   /* Вехи: неделя жизни, цвет по id. За горизонтом не рисуем — их недель
      на сетке просто нет. */
@@ -1123,47 +1289,32 @@ function lifeGraphHTML(opts) {
 
   /* Подписи эпох справа: название по вертикали посередине диапазона и
      короткая черта к сетке. */
-  const bandLabels = m.callouts
-    ? bands
-        .map((b) => {
-          const top = numH + Math.floor(b.from / LIFE_WEEKS_PER_YEAR) * rowH;
-          /* Низ полосы — начало следующей строки после последней недели
-             эпохи, БЕЗ +cell: иначе полоса залезает на 12 px в следующую
-             эпоху, и её область наведения перекрывает соседнюю. */
-          const bottom = numH + Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR) * rowH + cell;
-          const midY = (top + bottom) / 2;
-          /* Область наведения — по СТРОКАМ, а не по пиксельной полосе: две
-             эпохи, которые начинаются в одной строке (школа кончается, универ
-             начинается в той же неделе года), иначе налезали бы друг на
-             друга, и мышь попадала бы в соседнюю. */
-          const rowTop = Math.floor(b.from / LIFE_WEEKS_PER_YEAR);
-          const rowBot = Math.floor((b.to - 1) / LIFE_WEEKS_PER_YEAR);
-          const hitTop = numH + rowTop * rowH;
-          const hitBottom = numH + (rowBot + 1) * rowH;
-          const x = m.gridRight;
-          /* Название пишется снизу вверх вдоль сетки — так же, как эпохи в
-             «Жизни в неделях»: одна строка не растягивает строку сетки.
-             Точка поворота считается от СЕРЕДИНЫ строки, иначе слово уедет
-             вбок и обрежется краем сцены. */
-          const tx = x + 22;
-          /* Название пишется вдоль сетки, поэтому его «ширина» — это высота
-             полосы эпохи. Длинное имя иначе вылезло бы на соседние эпохи,
-             поэтому обрезаем по знакам, а не по пикселям: у нас нет
-             измерителя текста, зато есть стабильная оценка 1 знак ≈ 6.2 px
-             при шрифте 11 px. */
-          const span = Math.max(24, bottom - top);
-          const maxChars = Math.max(6, Math.floor((span - 8) / 6.2));
-          const label = b.name.length > maxChars ? b.name.slice(0, Math.max(4, maxChars - 1)).trimEnd() + "…" : b.name;
-          /* Цвет задаём на группе: и черта, и название берут его из --mk.
-             Если оставить цвет только на линии, название окажется серым. */
-          return `<g class="life-band" data-band="${escapeHtml(b.id)}" data-color="${escapeHtml(b.color)}" style="--mk: var(--life-${b.color})" title="${escapeHtml(b.name)}">
-            <line class="life-band-line" x1="${x}" y1="${midY}" x2="${x + 10}" y2="${midY}" />
-            <rect class="life-band-hit" x="${x}" y="${hitTop}" width="${LIFE_BAND_W}" height="${Math.max(1, hitBottom - hitTop)}" />
-            <text class="life-band-name" transform="translate(${tx} ${midY}) rotate(-90)" text-anchor="middle" dominant-baseline="middle">${escapeHtml(label)}</text>
-          </g>`;
-        })
-        .join("")
-    : "";
+  /* Подписи эпох справа: горизонтальные плашки с выноской к своей полосе.
+     Раскладка — bandLabelLayout: она разводит подписи по вертикали, чтобы
+     короткие эпохи, попавшие в одну строку сетки, не ложились друг на
+     друга (раньше у всех был один midY). */
+  const bandPlaced = m.callouts
+    ? bandLabelLayout(bands, m, {
+        x: m.gridRight,
+        width: m.rightPad - 6,
+        lineHeight: 13,
+        minGap: 4,
+        sceneH: height,
+      })
+    : [];
+  const bandLabels = bandPlaced
+    .map((p) => {
+      const lines = p.lines
+        .map((ln, i) => `<tspan x="${p.x + 12}" y="${p.y + 3 + 10 + i * 13}">${escapeHtml(ln)}</tspan>`)
+        .join("");
+      return `<g class="life-band" data-band="${escapeHtml(p.id)}" data-color="${escapeHtml(p.color)}" style="--mk: var(--life-${p.color})" title="${escapeHtml(p.name)}">
+        <line class="life-band-leader" x1="${p.leader.x1}" y1="${p.leader.y1}" x2="${p.leader.x2}" y2="${p.leader.y2}" />
+        <rect class="life-band-chip" x="${p.x + 4}" y="${p.y + 3 + 4}" width="5" height="5" rx="1" />
+        <text class="life-band-name" text-anchor="start">${lines}</text>
+        <rect class="life-band-hit" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="4" />
+      </g>`;
+    })
+    .join("");
 
   /* Слой подсветки эпохи: на каждую эпоху свой путь-лесенка. Внешний
      прямоугольник минус контур — это и есть затемнение через fill-rule:
@@ -1469,15 +1620,6 @@ function lifeWeekAtPoint(x, y, m, total) {
   const week = row * LIFE_WEEKS_PER_YEAR + col;
   if (!Number.isFinite(total) || week >= total) return null;
   return week;
-}
-
-/* Какая эпоха действует в эту неделю: from ≤ n < to. */
-function lifeBandAtWeek(bands, week) {
-  if (week === null || week === undefined) return null;
-  for (const b of bands || []) {
-    if (week >= b.from && week < b.to) return b;
-  }
-  return null;
 }
 
 function bindLifeHover(root) {

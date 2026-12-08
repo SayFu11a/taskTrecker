@@ -2685,6 +2685,12 @@ input::placeholder { color: #626880; }
 .life-ep-c6 { background: #d4643f; }
 .life-ep-c7 { background: #c2507e; }
 .life-ep-c8 { background: #8b5cc7; }
+/* c9–c12 — на случай, когда эпох больше восьми. Цвета взяты с заметным
+   шагом по тону, чтобы соседние эпохи не сливались. */
+.life-ep-c9 { background: #4a7fb5; }
+.life-ep-c10 { background: #6b8e23; }
+.life-ep-c11 { background: #b5651d; }
+.life-ep-c12 { background: #7b68a8; }
 
 .life-ep-future { opacity: 0.25; }
 .life-ep-past { opacity: 1; }
@@ -2700,14 +2706,23 @@ input::placeholder { color: #626880; }
 .life-band-shade { fill: rgba(4, 6, 11, 0.66); }
 .life-band-outline { fill: none; stroke: var(--mk, #9aa3b8); stroke-width: 1.2; }
 
-/* Подпись эпохи справа: название по вертикали и короткая черта к сетке.
-   Область наведения — прямоугольник, он шире текста. */
+/* ── подписи эпох справа: горизонтальные плашки с выноской ──
+
+   Раньше название писалось по вертикали (rotate -90) и ставилось в середину
+   своей полосы без всякой раскладки: короткие эпохи, попавшие в одну строку
+   сетки, получали одинаковый midY и ложились друг на друга. Теперь подпись
+   горизонтальная, а bandLabelLayout разводит их по вертикали — как выноски
+   вех слева. Область наведения — вся плашка, а не строка по высоте полосы. */
 .life-band { cursor: help; }
-.life-band-line { stroke-width: 1.5; }
 .life-band-hit { fill: transparent; pointer-events: all; }
+/* Выноска от правого края сетки на уровне середины полосы к плашке: если
+   подпись сдвинута вниз, это диагональ — она и объясняет, чья это подпись. */
+.life-band-leader { stroke: var(--mk, #9aa3b8); stroke-width: 1; opacity: 0.55; }
+.life-band-chip { fill: var(--mk, #9aa3b8); }
 .life-band-name { font-size: 11px; fill: var(--mk, #9aa3b8); pointer-events: none; }
-.life-band.life-band-hover .life-band-name { fill: #fff; font-weight: 700; }
-.life-band.life-band-hover .life-band-line { stroke-width: 2.6; }
+.life-band.life-band-hover .life-band-name { fill: #fff; }
+.life-band.life-band-hover .life-band-leader { stroke-width: 1.8; opacity: 1; }
+.life-band.life-band-hover .life-band-hit { fill: rgba(255, 255, 255, 0.06); }
 
 /* ── подписи вех слева ──
 
