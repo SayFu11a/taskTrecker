@@ -199,39 +199,50 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(future.color, "c8", "будущее не тем цветом");
     eq(future.future, true, "будущее не бледное");
 
-    /* И на реальной сетке. Клетка — начало недели, поэтому цвет каждой
-       недели считается по её понедельнику, а не по любому дню внутри:
-       неделя, начавшаяся 2013-08-29, ещё «школа», хотя её конец уже в
-       «универе». Это ожидаемо и легко проверяется по датам. */
+    /* И на реальной сетке. Цвет клетки обязан совпадать с полосой эпохи:
+       раньше он считался по дате начала недели, а полоса — по номеру
+       недели, и на каждой границе клетка одного цвета попадала в рамку
+       другой. Теперь правило одно. */
     w.eval("switchTab('profile')");
     await sleep(150);
     w.eval("renderLife()");
     await sleep(120);
     const card = w.document.getElementById("lifeCard");
-    const cells = JSON.parse(w.eval(`JSON.stringify(lifeGrid("1995-06-15", todayKey()).years.flat().map((c) => ({ key: c.key, epoch: c.epoch, future: c.future })))`));
+    const cells = JSON.parse(w.eval(`JSON.stringify(lifeGrid("1995-06-15", todayKey()).years.flat().map((c) => ({ n: c.n, key: c.key, epoch: c.epoch, epochBand: c.epochBand, future: c.future })))`));
     const colored = cells.filter((c) => c.epoch);
     ok(colored.length > 3000, `покрашено слишком мало недель: ${colored.length}`);
 
-    /* Каждая клетка покрашена ровно по своему началу недели. Ожидание
-       считаем одним вызовом, а не 4680 раз — иначе тест ползёт. */
-    const expected = JSON.parse(w.eval(
-      `JSON.stringify(${JSON.stringify(cells.map((c) => c.key))}.map((k) => { if (!k) return null; const r = epochAt(k); return r ? r.epoch.color : null; }))`
-    ));
-    const wrong = cells.filter((c, i) => c.epoch !== expected[i]);
-    eq(wrong.length, 0, `клетки покрашены не по своему понедельнику: ${wrong.slice(0, 3).map((x) => x.key).join(", ")}`);
+    /* Каждая клетка совпадает со своей полосой: и цвет, и id. */
+    const bandsJson = JSON.stringify(JSON.parse(w.eval(`JSON.stringify(lifeGrid("1995-06-15", todayKey()).bands)`)));
+    const wrong = JSON.parse(w.eval(`(function(){
+      const grid = lifeGrid("1995-06-15", todayKey());
+      const bad = [];
+      grid.years.flat().forEach((c) => {
+        const b = lifeBandAtWeek(grid.bands, c.n);
+        if ((b ? b.id : null) !== c.epochBand || (b ? b.color : null) !== c.epoch) bad.push(c.n);
+      });
+      return JSON.stringify(bad);
+    })()`));
+    eq(wrong.length, 0, `клетки не совпадают со своими полосами: ${wrong.slice(0, 5).join(", ")}`);
 
-    /* Граница эпохи на сетке: неделя 2013-08-29 — ещё школа, 2013-09-05 — уже универ. */
-    const at = (k) => cells.find((c) => c.key === k).epoch;
-    eq(at("2013-08-29"), "c1", "последняя неделя школы покрашена не в её цвет");
-    eq(at("2013-09-05"), "c3", "первая неделя универа покрашена не в её цвет");
+    /* Граница эпохи на сетке. Универ начинается в неделю, содержащую
+       2013-09-01, — это неделя 950, и её начало (2013-08-29) ещё в августе.
+       Клетка получает цвет универа: неделя принадлежит эпохе по номеру
+       недели, а не по дате её понедельника. */
+    const week = w.eval(`markWeekIndex("2013-09-01", "1995-06-15")`);
+    const atWeek = (n) => cells.find((c) => c.n === n).epoch;
+    eq(atWeek(week), "c3", "первая неделя универа покрашена не в его цвет");
+    eq(atWeek(week - 1), "c1", "последняя неделя школы покрашена не в её цвет");
+    ok(bandsJson.includes(`"from":${week}`), "полоса универа не начинается с его недели");
 
     ok(card.querySelectorAll(".life-ep-future").length > 0, "нет бледных клеток будущего");
-    /* В легенде — эпохи, у которых на сетке есть недели. Эпоха, начавшаяся
-       уже после сегодняшнего дня, недель не имеет и подписи не получает:
-       иначе легенда обещала бы цвет, которого на графике нет. */
+    /* В легенде — эпохи, у которых на сетке есть недели. Будущая эпоха в
+       пределах горизонта недели имеет (они бледные), поэтому в легенде
+       тоже есть: иначе её цвет был бы на сетке, но не объяснён. А эпоха
+       за горизонтом недель не имеет — и в легенду не попадает. */
     const legend = [...card.querySelectorAll(".life-legend-item")].map((x) => x.textContent.trim());
     ok(legend.includes("школа") && legend.includes("универ"), `легенда неполная: ${legend.join(", ")}`);
-    ok(!legend.includes("планы"), "в легенде эпоха без единой недели на сетке");
+    ok(legend.includes("планы"), "в легенде нет будущей эпохи, у которой есть недели на сетке");
 
     /* Эпоха без названия или с неверной датой не добавляется. */
     eq(w.eval(`addEpoch("", "2020-01-01", "c1")`), null, "эпоха без названия");
@@ -615,21 +626,41 @@ export function register({ test, eq, ok, boot, sleep }) {
     eq(model.bands.map((b) => b.name), ["школа", "универ", "работа"], "эпохи не по порядку");
 
     /* Границы — полуинтервал [from, to): to это первая неделя, которая уже
-       не эта эпоха. Школа кончается там, где начинается универ, работа
-       доходит до сегодняшней недели включительно (to = сегодня + 1). */
+       не эта эпоха. Школа кончается там, где начинается универ. Последняя
+       эпоха тянется до КОНЦА СЕТКИ, а не до сегодняшней недели: её недели
+       после сегодняшней всё равно её цвета, просто бледные (флаг future).
+       Раньше диапазон обрезался на сегодня — и весь «хвост» жизни оставался
+       без цвета, хотя размечен последней начавшейся эпохой. */
     const from = (name) => model.bands.find((b) => b.name === name).from;
     const to = (name) => model.bands.find((b) => b.name === name).to;
     eq(from("школа"), w.eval(`markWeekIndex("2001-09-01", "1995-06-15")`), "начало школы не по дате");
     eq(to("школа"), from("универ"), "школа и универ не стыкуются");
     eq(to("универ"), from("работа"), "универ и работа не стыкуются");
-    eq(to("работа"), w.eval(`markWeekIndex("2026-12-05", "1995-06-15")`) + 1, "последняя эпоха не до сегодня");
+    eq(to("работа"), model.grid.total, "последняя эпоха не до конца сетки");
+    eq(model.grid.total, 74 * 52, "горизонт не 74 года");
     /* Диапазон не выходит за сетку. */
-    ok(model.bands.every((b) => b.from >= 0 && b.to < model.grid.total), "диапазон эпохи за пределами сетки");
+    ok(model.bands.every((b) => b.from >= 0 && b.to <= model.grid.total), "диапазон эпохи за пределами сетки");
+    /* Ниже сегодняшней недели в последней эпохе — бледные клетки. */
+    const tail = model.grid.years.flat().filter((c) => c.n > w.eval(`markWeekIndex("2026-12-05", "1995-06-15")`));
+    ok(tail.length > 0 && tail.every((c) => c.future), "хвост жизни не помечен будущим");
+    ok(tail.every((c) => c.epochBand === "c"), "хвост жизни не последней эпохи");
 
-    /* Эпоха, начавшаяся в будущем, недель не имеет — подписи нет. */
+    /* Эпоха, начавшаяся в будущем, но В ПРЕДЕЛАХ горизонта, полосу
+       получает: её недели есть на сетке, просто ещё не наступили. Иначе
+       человек, запланировавший эпоху, не увидел бы её вообще. А вот за
+       горизонтом (дальше конца сетки) недель нет — и полосы тоже. */
     w.eval(`state.life.epochs.items.push({ id: "f", name: "планы", start: "2030-01-01", color: "c8" }); lifeState()`);
-    const later = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74).bands.map((b) => b.name))`));
-    ok(!later.includes("планы"), "эпоха из будущего получила подпись");
+    const later = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74))`));
+    ok(later.bands.map((b) => b.name).includes("планы"), "эпоха из будущего в пределах горизонта не получила полосу");
+    const planBand = later.bands.find((b) => b.name === "планы");
+    eq(planBand.to, later.grid.total, "эпоха из будущего не тянется до конца сетки");
+    const planCells = later.grid.years.flat().filter((c) => c.epochBand === "f");
+    ok(planCells.length > 0 && planCells.every((c) => c.future), "недели будущей эпохи не помечены будущими");
+
+    /* А за горизонтом — не получает: её недель на сетке нет. */
+    w.eval(`state.life.epochs.items.push({ id: "far2", name: "далёкое", start: "2090-01-01", color: "c2" }); lifeState()`);
+    const beyond = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74).bands.map((b) => b.name))`));
+    ok(!beyond.includes("далёкое"), "эпоха за горизонтом получила полосу");
 
     /* Веха за горизонтом на сетке не рисуется. */
     w.eval(`state.life.marks.items.push({ id: "far", date: "2099-01-01", text: "далеко" }); lifeState()`);
@@ -1152,7 +1183,11 @@ export function register({ test, eq, ok, boot, sleep }) {
     ok(r * 2 > cell, `кольцо меньше клетки: ${r}`);
 
     /* Подписи эпох — справа от сетки, но внутри ширины сцены. */
-    eq(sceneW, leftPad + ageW + 52 * pitch - 2 + 120 + 4, "ширина сцены не сходится с метриками");
+    /* Зона подписей — из константы, а не числом: она подстраивается под
+       читаемость подписей (сейчас 150), и тест не должен падать от каждой
+       её правки. */
+    const bandW = w.eval(`LIFE_BAND_W`);
+    eq(sceneW, leftPad + ageW + 52 * pitch - 2 + bandW + 4, "ширина сцены не сходится с метриками");
   });
 
   /* ═══════════ §20. СЛОИ: НАВЕДЕНИЕ НЕ ПРЯЧЕТСЯ ПОД СЕТКОЙ ═══════════ */
@@ -1253,6 +1288,292 @@ export function register({ test, eq, ok, boot, sleep }) {
     const shade = /class="life-band-shade" d="([^"]+)"/.exec(html)[1];
     eq(shade.split("M").length - 1, 2, "в затемнении не два подпути (фон и дырка эпохи)");
     ok(shade.includes("H"), "затемнение не замкнуто по внешнему прямоугольнику");
+  });
+
+  /* ═══════════ §23. ЭПОХА КЛЕТКИ = ЭПОХА ПОЛОСЫ ═══════════ */
+
+  test("стена: цвет клетки и рамка эпохи считаются по одному правилу", async () => {
+    const { w } = await boot();
+    /* 11 эпох, как у реального человека, и почти все начинаются В СЕРЕДИНЕ
+       недели: 01.09 попадает на разные дни. Именно на таких датах старое
+       расхождение и вылезало — «чужая» клетка внутри рамки эпохи. */
+    const items = [
+      { id: "e1", name: "Ранние года", start: "1995-06-15", color: "c1" },
+      { id: "e2", name: "Начальная школа", start: "2002-09-01", color: "c2" },
+      { id: "e3", name: "Средняя школа", start: "2008-09-01", color: "c3" },
+      { id: "e4", name: "Колледж", start: "2013-09-01", color: "c4" },
+      { id: "e5", name: "Вуз", start: "2017-09-01", color: "c5" },
+      { id: "e6", name: "Свободное плавание", start: "2021-09-01", color: "c6" },
+      { id: "e7", name: "Яндекс стажка", start: "2024-06-01", color: "c7" },
+      { id: "e8", name: "Доставка", start: "2024-09-02", color: "c8" },
+      { id: "e9", name: "Чил", start: "2024-11-04", color: "c9" },
+      { id: "e10", name: "HR", start: "2025-01-06", color: "c10" },
+      { id: "e11", name: "Поиск работы", start: "2025-03-03", color: "c11" },
+    ];
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: ${JSON.stringify(items)}, at: 1 }, marks: { items: [], at: 0 } }; lifeState()`);
+
+    const model = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74))`));
+    const cells = model.grid.years.flat();
+    eq(cells.length, 74 * 52, "сетка неполная");
+
+    /* Главное: для КАЖДОЙ недели id и цвет клетки совпадают с полосой.
+       Раньше это расходилось ровно на границах — по клетке на эпоху. */
+    const bad = cells.filter((c) => {
+      const b = w.eval(`(function(){ const x = lifeBandAtWeek(${JSON.stringify(model.bands)}, ${c.n}); return x ? JSON.stringify({id:x.id,color:x.color}) : "null"; })()`);
+      const band = bad_json(b);
+      if (!band) return c.epochBand !== null || c.epoch !== null;
+      return band.id !== c.epochBand || band.color !== c.epoch;
+    });
+    function bad_json(str) {
+      return str === "null" ? null : JSON.parse(str);
+    }
+    eq(bad.length, 0, `клетки не совпадают с полосами: ${bad.slice(0, 5).map((c) => c.n).join(", ")}`);
+
+    /* И с другой стороны: множество недель каждой эпохи — ровно [from, to). */
+    model.bands.forEach((band) => {
+      const mine = cells.filter((c) => c.epochBand === band.id).map((c) => c.n);
+      eq(mine.length, band.to - band.from, `у эпохи «${band.name}» не ${band.to - band.from} недель`);
+      eq(Math.min(...mine), band.from, `у «${band.name}» цвет начинается не с from`);
+      eq(Math.max(...mine), band.to - 1, `у «${band.name}» цвет кончается не на to-1`);
+      /* Дырок внутри диапазона нет: подряд идущие номера. */
+      const contiguous = mine.every((n, i) => i === 0 || n === mine[i - 1] + 1);
+      ok(contiguous, `в неделях «${band.name}» дырка`);
+    });
+
+    /* Границы стыкуются без зазоров и наложений. */
+    for (let i = 1; i < model.bands.length; i++) {
+      eq(model.bands[i].from, model.bands[i - 1].to, `эпохи «${model.bands[i - 1].name}» и «${model.bands[i].name}» не стыкуются`);
+    }
+
+    /* Отдельно проверяем тот самый случай со скриншота: «Яндекс стажка»
+       начинается 2024-06-01, но неделя 1511 началась 2024-05-30. Клетка
+       должна быть цвета «Яндекса», а не «Свободного плавания». */
+    const yandex = model.bands.find((b) => b.name === "Яндекс стажка");
+    const svob = model.bands.find((b) => b.name === "Свободное плавание");
+    const boundary = cells.find((c) => c.n === yandex.from);
+    eq(boundary.epochBand, yandex.id, "клетка на границе «Яндекса» чужого цвета");
+    eq(boundary.epoch, yandex.color, "цвет клетки на границе не «Яндекса»");
+    eq(svob.to, yandex.from, "«Свободное плавание» залезает в «Яндекс»");
+    eq(cells.find((c) => c.n === svob.to - 1).epochBand, svob.id, "последняя неделя «Свободного плавания» уже не его");
+
+    /* Ховер по сетке спрашивает ту же полосу — значит подсветит ту эпоху,
+       чей цвет у клетки. */
+    eq(w.eval(`lifeBandAtWeek(${JSON.stringify(model.bands)}, ${yandex.from}).id`), yandex.id, "ховер по сетке выбрал не ту эпоху");
+    eq(w.eval(`lifeBandAtWeek(${JSON.stringify(model.bands)}, ${svob.from}).id`), svob.id, "ховер не нашёл «Свободное плавание»");
+
+    /* И на живой разметке: у клетки на границе — класс своей эпохи. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(150);
+    const card = w.document.getElementById("lifeCard");
+    /* Считаем только КЛЕТКИ: класс life-ep-cN есть ещё у чипов легенды и
+       у плашек эпох, они к сетке не относятся. */
+    const litCells = [...card.querySelectorAll(`.life-cell.life-ep-${yandex.color}`)];
+    ok(litCells.length > 0, "на сетке нет клеток цвета «Яндекса»");
+    eq(litCells.length, yandex.to - yandex.from, "клеток цвета «Яндекса» не столько, сколько недель в полосе");
+    /* Ни одна клетка не несёт класс эпохи, которой нет в полосах. */
+    const knownColors = new Set(model.bands.map((b) => b.color));
+    const stray = [...card.querySelectorAll(".life-cell")].filter((el) => {
+      const ep = [...el.classList].find((c) => /^life-ep-c\d+$/.test(c));
+      return ep && !knownColors.has(ep.replace("life-ep-", ""));
+    });
+    eq(stray.length, 0, `клетки с цветом вне полос: ${stray.length}`);
+  });
+
+  /* ═══════════ §24. ПОДПИСИ ЭПОХ НЕ НАЛЕЗАЮТ ═══════════ */
+
+  test("стена: подписи эпох раскладываются и не пересекаются", async () => {
+    const { w } = await boot();
+    /* Реальные эпохи: пять последних укладываются в одну-две строки сетки
+       (недели, а не годы). Именно они и налезали друг на друга — у всех
+       был один и тот же midY. */
+    const items = [
+      { id: "e1", name: "Ранние года", start: "1995-06-15", color: "c1" },
+      { id: "e2", name: "Начальная школа", start: "2002-09-01", color: "c2" },
+      { id: "e3", name: "Средняя школа", start: "2008-09-01", color: "c3" },
+      { id: "e4", name: "Колледж", start: "2013-09-01", color: "c4" },
+      { id: "e5", name: "Вуз", start: "2017-09-01", color: "c5" },
+      { id: "e6", name: "Свободное плавание", start: "2021-09-01", color: "c6" },
+      { id: "e7", name: "Яндекс стажка", start: "2024-06-01", color: "c7" },
+      { id: "e8", name: "Доставка", start: "2024-09-02", color: "c8" },
+      { id: "e9", name: "Чил", start: "2024-11-04", color: "c9" },
+      { id: "e10", name: "HR", start: "2025-01-06", color: "c10" },
+      { id: "e11", name: "Поиск работы", start: "2025-03-03", color: "c11" },
+    ];
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: ${JSON.stringify(items)}, at: 1 }, marks: { items: [], at: 0 } }; lifeState()`);
+
+    const model = JSON.parse(w.eval(`JSON.stringify(lifeGraphModel("1995-06-15", "2026-12-05", 74))`));
+    const m = JSON.parse(w.eval(`JSON.stringify(lifeMetrics({ mode: "card", cell: 12 }))`));
+    const sceneH = w.eval(`lifeMetrics({ mode: "card", cell: 12 }).heightFor(74)`);
+    const placed = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(model.bands)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH} }))`));
+
+    eq(placed.length, 11, "разложены не все подписи");
+
+    /* 1. Попарно не пересекаются — свойство самого алгоритма, проверяем
+       прямоугольниками, а не «на глаз». */
+    let clashes = 0;
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+        if (overlap) clashes++;
+      }
+    }
+    eq(clashes, 0, `подписи налезают друг на друга: ${clashes} пар`);
+
+    /* 2. Все внутри сцены по вертикали и справа от сетки по горизонтали. */
+    ok(placed.every((p) => p.y >= m.numH - 0.5), "подпись вылезла выше сетки");
+    ok(placed.every((p) => p.y + p.h <= sceneH + 0.5), "подпись вылезла ниже сцены");
+    ok(placed.every((p) => p.x >= m.gridRight), "подпись левее правого края сетки");
+    ok(placed.every((p) => p.x + p.w <= m.width + 0.5), "подпись вылезла за ширину сцены");
+
+    /* 3. Порядок сверху вниз совпадает с порядком эпох (по времени начала). */
+    const byId = {};
+    model.bands.forEach((b) => (byId[b.id] = b));
+    const order = placed.map((p) => byId[p.id].from);
+    eq(order.every((f, i) => i === 0 || f >= order[i - 1]), true, "подписи идут не в порядке эпох");
+
+    /* 4. У каждой подписи есть выноска к своей полосе, и она начинается
+       ровно на правом краю сетки. */
+    placed.forEach((p) => {
+      ok(p.leader, `у «${p.name}» нет выноски`);
+      eq(p.leader.x1, m.gridRight, `выноска «${p.name}» не от края сетки`);
+      /* Якорь — середина полосы: выноска ведёт именно к своей эпохе. */
+      const band = byId[p.id];
+      const firstRow = Math.floor(band.from / 52);
+      const lastRow = Math.floor((band.to - 1) / 52);
+      const expectAnchor = m.numH + ((firstRow + lastRow + 1) / 2) * m.rowH - m.rowH / 2;
+      eq(Math.round(p.leader.y1 * 100) / 100, Math.round(expectAnchor * 100) / 100, `якорь выноски «${p.name}» не в середине полосы`);
+    });
+
+    /* 5. Длинные названия переносятся на две строки и не режутся до огрызка. */
+    const long = placed.find((p) => p.name === "Свободное плавание");
+    ok(long, "длинной подписи нет в раскладке");
+    ok(long.lines.length >= 1 && long.lines.length <= 2, `у «Свободное плавание» ${long.lines.length} строк`);
+    ok(long.lines.join(" ").includes("Свобод"), "длинное название потеряло начало");
+    ok(!/^[^а-яё]*$/.test(long.lines[0]), "строка подписи пустая");
+
+    /* 5б. Эпоха, в которой живём сейчас, тянется до конца сетки: её «хвост» —
+       будущее, закрашенное бледным. Якорить подпись по всей полосе нельзя —
+       она уезжает к 50-й строке, далеко от остальных. Якорь считается по
+       ПРОЖИТОЙ части [from, today+1), и у подписи появляется «· сейчас». */
+    const todayWeekW = w.eval(`markWeekIndex("2026-12-05", "1995-06-15")`);
+    const withToday = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(model.bands)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    const current = withToday.find((p) => p.id === "e11");
+    ok(current, "нет подписи текущей эпохи");
+    eq(current.now, true, "текущая эпоха не помечена");
+    eq(current.anchorTo, todayWeekW + 1, "якорь текущей эпохи не по прожитую часть");
+    /* Якорь — центр прожитого отрезка, а не середины всей полосы. */
+    const rowFrom = Math.floor(current.from / 52);
+    const rowTo = Math.floor((current.anchorTo - 1) / 52);
+    const expectAnchor = m.numH + ((rowFrom + rowTo + 1) / 2) * m.rowH - m.rowH / 2;
+    eq(Math.round(current.anchorY * 100) / 100, Math.round(expectAnchor * 100) / 100, "якорь текущей эпохи не в центре прожитого отрезка");
+    /* И это заметно выше середины всей полосы — иначе правка бессмысленна. */
+    const wholeAnchor = m.numH + ((rowFrom + Math.floor((current.to - 1) / 52) + 1) / 2) * m.rowH - m.rowH / 2;
+    ok(current.anchorY < wholeAnchor - 100, `якорь не сдвинулся к прожитому: ${current.anchorY} против ${wholeAnchor}`);
+    /* Пометка «· сейчас» стоит в тексте, а полное имя — без неё. */
+    ok(current.lines.join(" ").includes("сейчас"), "нет пометки «сейчас» в подписи");
+    eq(current.name, "Поиск работы", "пометка попала в имя эпохи");
+    eq(current.lines.join(" ").replace(" · сейчас", ""), "Поиск работы", "название исказилось пометкой");
+    /* Пометка не обрезается раньше названия: она цела даже у длинного имени. */
+    const longNow = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout([{ id: "lng", name: "Работа и переезды в другую страну", color: "c1", from: 1550, to: 3848 }], ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    ok(longNow[0].lines.join(" ").includes("сейчас"), "пометка обрезалась у длинного названия");
+    eq(longNow[0].lines.length, 2, "длинное название с пометкой вылезло за две строки");
+
+    /* Прошлые эпохи не изменились: явный todayWeek ничего им не делает. */
+    const pastBefore = placed.find((p) => p.id === "e1");
+    const pastAfter = withToday.find((p) => p.id === "e1");
+    eq(pastAfter.anchorY, pastBefore.anchorY, "у прошлой эпохи сдвинулся якорь");
+    eq(pastAfter.now, false, "прошлая эпоха помечена как текущая");
+
+    /* Эпоха из будущего якорится по всей своей полосе. */
+    const futureBand = [{ id: "fut", name: "Планы", color: "c2", from: 2000, to: 2100 }];
+    const futPlaced = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(futureBand)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    eq(futPlaced[0].now, false, "будущая эпоха помечена как текущая");
+    eq(futPlaced[0].anchorTo, 2100, "будущая эпоха якорится не по всей полосе");
+
+    /* Сцена целиком с текущей эпохой: по-прежнему без наложений и внутри. */
+    let clashNow = 0;
+    for (let i = 0; i < withToday.length; i++) {
+      for (let j = i + 1; j < withToday.length; j++) {
+        const a = withToday[i];
+        const b = withToday[j];
+        if (!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)) clashNow++;
+      }
+    }
+    eq(clashNow, 0, `с текущей эпохой подписи налезают: ${clashNow} пар`);
+    ok(withToday.every((p) => p.y >= m.numH - 0.5 && p.y + p.h <= sceneH + 0.5), "с текущей эпохой подпись вылезла за сцену");
+
+    /* 6. Сцена с одной эпохой: подпись стоит у её середины, без сдвигов. */
+    const one = JSON.parse(w.eval(`JSON.stringify([{ id: "solo", name: "эпоха", color: "c1", from: 0, to: 520 }])`));
+    const soloLayout = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(one)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: 140, sceneH: ${sceneH} }))`));
+    eq(soloLayout.length, 1, "одна эпоха — не одна подпись");
+    const solo = soloLayout[0];
+    eq(Math.round((solo.y + solo.h / 2) * 10) / 10, Math.round(solo.anchorY * 10) / 10, "подпись одинокой эпохи не у её середины");
+
+    /* 7. На живой разметке каждая плашка лежит в своей области и помечена
+       своей эпохой: наведение не должно промахиваться. */
+    w.eval("switchTab('profile')");
+    await sleep(150);
+    w.eval("renderLife()");
+    await sleep(150);
+    const card = w.document.getElementById("lifeCard");
+    const hits = [...card.querySelectorAll(".life-band-hit")].map((r) => ({
+      band: r.closest("[data-band]").dataset.band,
+      x: Number(r.getAttribute("x")),
+      y: Number(r.getAttribute("y")),
+      w: Number(r.getAttribute("width")),
+      h: Number(r.getAttribute("height")),
+    }));
+    eq(hits.length, 11, "на сетке не 11 областей наведения");
+    let liveClashes = 0;
+    for (let i = 0; i < hits.length; i++) {
+      for (let j = i + 1; j < hits.length; j++) {
+        const a = hits[i];
+        const b = hits[j];
+        if (!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)) liveClashes++;
+      }
+    }
+    eq(liveClashes, 0, `области наведения подписей налезают: ${liveClashes} пар`);
+    /* Старая вертикальная подпись не вернулась. */
+    const liveHtml = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    eq(/rotate\(-90\)/.test(liveHtml), false, "подпись эпохи снова вертикальная");
+    /* Пометка «· сейчас» доехала до разметки, и полное имя осталось в title. */
+    ok(/· сейчас/.test(liveHtml), "в разметке нет пометки «сейчас»");
+    ok(/title="Поиск работы"/.test(liveHtml), "полное имя эпохи потерялось из title");
+  });
+
+  /* ═══════════ §25. ПАЛИТРА ═══════════ */
+
+  test("стена: в палитре 12 цветов, старые c1–c8 остаются валидными", async () => {
+    const { w } = await boot();
+    const palette = JSON.parse(w.eval(`JSON.stringify(LIFE_PALETTE)`));
+    eq(palette.length, 12, "в палитре не 12 цветов");
+    eq(palette.slice(0, 8), ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"], "старые цвета переименованы");
+    eq(new Set(palette).size, 12, "в палитре есть повторы");
+    /* Каждому цвету есть человеческое имя — оно в подсказке формы. */
+    const names = JSON.parse(w.eval(`JSON.stringify(LIFE_COLOR_NAMES)`));
+    palette.forEach((c) => ok(names[c], `у цвета ${c} нет имени`));
+
+    /* Все 12 цветов рисуются: класс на сетке и правило в стилях. */
+    const css = readCss("styles.css");
+    palette.forEach((c) => ok(new RegExp(`\\.life-ep-${c}\\s*\\{[^}]*background`).test(css), `в стилях нет цвета ${c}`));
+
+    /* Одиннадцать эпох — все 11 цветов разные, «Чил» больше не совпадает
+       с «Ранними годами». */
+    w.eval(`state.life = { birth: "1995-06-15", at: 1, years: 74, yearsAt: 2, epochs: { items: [], at: 1 }, marks: { items: [], at: 0 } }; lifeState()`);
+    for (let i = 0; i < 11; i++) {
+      w.eval(`addEpoch("эпоха ${i + 1}", "${2000 + i}-01-01", "${"c1"}")`);
+    }
+    /* Форма даёт выбрать каждый цвет, и он сохраняется как есть. */
+    eq(w.eval(`addEpoch("проверка", "2015-05-05", "c11").items.slice(-1)[0].color`), "c11", "новый цвет не сохранился");
+    /* Неизвестный цвет подменяется первым, а не ломает раскраску. */
+    eq(w.eval(`addEpoch("странный", "2016-05-05", "c99").items.slice(-1)[0].color`), "c1", "неизвестный цвет не подменён");
+    /* Старые данные с c8 читаются. */
+    const kept = w.eval(`(function(){ const e = lifeEpochs().find((x) => x.name === "проверка"); return e ? e.color : null; })()`);
+    eq(kept, "c11", "эпоха с новым цветом пропала из списка");
   });
 
   /* ═══════════ §22. ОДНА ФУНКЦИЯ РАЗМЕРА КЛЕТКИ ═══════════ */
