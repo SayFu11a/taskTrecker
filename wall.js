@@ -809,19 +809,55 @@ function bandLabelLayout(bands, metrics, opts) {
   const padX = 4;
   const padY = 3;
 
-  const wrap = (text) => {
-    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  const greedy = (words, budget) => {
     const out = [];
     let cur = "";
     for (const word of words) {
       const next = cur ? cur + " " + word : word;
-      if (next.length > maxChars && cur) {
+      if (next.length > budget && cur) {
         out.push(cur);
         cur = word;
       } else cur = next;
     }
     if (cur) out.push(cur);
-    if (!out.length) return [""];
+    if (!out.length) out.push("");
+    return out;
+  };
+
+  /* Перенос названия. now — пометка «· сейчас» для эпохи, в которой мы
+     живём сейчас: она не должна обрезаться раньше названия, поэтому место
+     под неё резервируется на последней строке, а при нехватке места режется
+     НАЗВАНИЕ, а не пометка. */
+  const wrap = (text, now) => {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    const suffix = now ? " · сейчас" : "";
+    let out = greedy(words, maxChars);
+
+    if (suffix) {
+      const room = maxChars - suffix.length;
+      const last = out.length - 1;
+      if (out[last].length + suffix.length <= maxChars) {
+        /* Пометка влезает в последнюю строку как есть. */
+        out[last] += suffix;
+      } else if (last + 1 < maxLines && room >= 4) {
+        /* Отдаём пометке отдельную строку, а слово, которое в ней не
+           поместилось, переносим на неё. */
+        const tail = out[last];
+        const cut = tail.lastIndexOf(" ");
+        if (cut > 0) {
+          out[last] = tail.slice(0, cut);
+          out.push(tail.slice(cut + 1) + suffix);
+        } else {
+          out.push(suffix.trimStart());
+        }
+      } else if (room >= 3) {
+        /* Строк больше нет — режем название, пометку оставляем целиком. */
+        out[last] = out[last].slice(0, Math.max(1, room - 1)).replace(/[\s.,]+$/, "") + "…" + suffix;
+      } else {
+        out[last] = suffix.trimStart();
+      }
+    }
+
     if (out.length > maxLines) {
       const kept = out.slice(0, maxLines);
       kept[maxLines - 1] = kept[maxLines - 1].replace(/[\s.,]+$/, "") + "…";
@@ -830,19 +866,28 @@ function bandLabelLayout(bands, metrics, opts) {
     return out;
   };
 
+  /* Сегодняшняя неделя: по ней решается, где якорить подпись эпохи, в
+     которой мы сейчас живём, и нужна ли пометка «· сейчас». */
+  const todayWeek = Number.isFinite(Number(o.todayWeek)) ? Number(o.todayWeek) : null;
+
   const list = (Array.isArray(bands) ? bands : [])
     .map((b) => {
       const from = Number(b.from);
       const to = Number(b.to);
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
-      /* Якорь — середина полосы по строкам сетки: за неё подпись и цепляется
-         выноской. */
+      /* Эпоха, в которую попадает сегодня, тянется до конца сетки: её
+         «хвост» — будущее, закрашенное бледным. Якорить подпись по всей
+         полосе нельзя — она уезжает к 50-й строке, далеко от остальных.
+         Поэтому якорь считаем по ПРОЖИТОЙ части [from, todayWeek + 1).
+         У прошлых и будущих эпох отрезок — вся их полоса. */
+      const now = todayWeek !== null && from <= todayWeek && todayWeek < to;
+      const anchorTo = now ? Math.min(to, todayWeek + 1) : to;
       const firstRow = Math.floor(from / LIFE_WEEKS_PER_YEAR);
-      const lastRow = Math.floor((to - 1) / LIFE_WEEKS_PER_YEAR);
+      const lastRow = Math.floor((anchorTo - 1) / LIFE_WEEKS_PER_YEAR);
       const anchorY = m.numH + ((firstRow + lastRow + 1) / 2) * m.rowH - m.rowH / 2;
-      const lines = wrap(b.name);
+      const lines = wrap(b.name, now);
       const h = lines.length * lineH + padY * 2;
-      return { id: b.id, name: b.name, color: b.color, from, to, anchorY, lines, h };
+      return { id: b.id, name: b.name, color: b.color, from, to, anchorY, lines, h, now, anchorTo };
     })
     .filter(Boolean)
     .sort((a, b) => a.anchorY - b.anchorY || a.from - b.from);
@@ -883,6 +928,8 @@ function bandLabelLayout(bands, metrics, opts) {
     w: width,
     h: p.h,
     anchorY: p.anchorY,
+    anchorTo: p.anchorTo,
+    now: p.now,
     /* Выноска: от правого края сетки на уровне середины полосы к левому
        краю плашки. Если подпись сдвинута вниз, это диагональ — она и
        объясняет, к какой полосе относится подпись. */
@@ -1300,6 +1347,9 @@ function lifeGraphHTML(opts) {
         lineHeight: 13,
         minGap: 4,
         sceneH: height,
+        /* Сегодняшняя неделя: по ней якорится подпись текущей эпохи и
+           ставится пометка «· сейчас». */
+        todayWeek: markWeekIndex(today, l.birth),
       })
     : [];
   const bandLabels = bandPlaced

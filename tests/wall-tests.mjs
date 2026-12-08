@@ -1455,6 +1455,57 @@ export function register({ test, eq, ok, boot, sleep }) {
     ok(long.lines.join(" ").includes("Свобод"), "длинное название потеряло начало");
     ok(!/^[^а-яё]*$/.test(long.lines[0]), "строка подписи пустая");
 
+    /* 5б. Эпоха, в которой живём сейчас, тянется до конца сетки: её «хвост» —
+       будущее, закрашенное бледным. Якорить подпись по всей полосе нельзя —
+       она уезжает к 50-й строке, далеко от остальных. Якорь считается по
+       ПРОЖИТОЙ части [from, today+1), и у подписи появляется «· сейчас». */
+    const todayWeekW = w.eval(`markWeekIndex("2026-12-05", "1995-06-15")`);
+    const withToday = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(model.bands)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    const current = withToday.find((p) => p.id === "e11");
+    ok(current, "нет подписи текущей эпохи");
+    eq(current.now, true, "текущая эпоха не помечена");
+    eq(current.anchorTo, todayWeekW + 1, "якорь текущей эпохи не по прожитую часть");
+    /* Якорь — центр прожитого отрезка, а не середины всей полосы. */
+    const rowFrom = Math.floor(current.from / 52);
+    const rowTo = Math.floor((current.anchorTo - 1) / 52);
+    const expectAnchor = m.numH + ((rowFrom + rowTo + 1) / 2) * m.rowH - m.rowH / 2;
+    eq(Math.round(current.anchorY * 100) / 100, Math.round(expectAnchor * 100) / 100, "якорь текущей эпохи не в центре прожитого отрезка");
+    /* И это заметно выше середины всей полосы — иначе правка бессмысленна. */
+    const wholeAnchor = m.numH + ((rowFrom + Math.floor((current.to - 1) / 52) + 1) / 2) * m.rowH - m.rowH / 2;
+    ok(current.anchorY < wholeAnchor - 100, `якорь не сдвинулся к прожитому: ${current.anchorY} против ${wholeAnchor}`);
+    /* Пометка «· сейчас» стоит в тексте, а полное имя — без неё. */
+    ok(current.lines.join(" ").includes("сейчас"), "нет пометки «сейчас» в подписи");
+    eq(current.name, "Поиск работы", "пометка попала в имя эпохи");
+    eq(current.lines.join(" ").replace(" · сейчас", ""), "Поиск работы", "название исказилось пометкой");
+    /* Пометка не обрезается раньше названия: она цела даже у длинного имени. */
+    const longNow = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout([{ id: "lng", name: "Работа и переезды в другую страну", color: "c1", from: 1550, to: 3848 }], ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    ok(longNow[0].lines.join(" ").includes("сейчас"), "пометка обрезалась у длинного названия");
+    eq(longNow[0].lines.length, 2, "длинное название с пометкой вылезло за две строки");
+
+    /* Прошлые эпохи не изменились: явный todayWeek ничего им не делает. */
+    const pastBefore = placed.find((p) => p.id === "e1");
+    const pastAfter = withToday.find((p) => p.id === "e1");
+    eq(pastAfter.anchorY, pastBefore.anchorY, "у прошлой эпохи сдвинулся якорь");
+    eq(pastAfter.now, false, "прошлая эпоха помечена как текущая");
+
+    /* Эпоха из будущего якорится по всей своей полосе. */
+    const futureBand = [{ id: "fut", name: "Планы", color: "c2", from: 2000, to: 2100 }];
+    const futPlaced = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(futureBand)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: ${m.rightPad - 6}, sceneH: ${sceneH}, todayWeek: ${todayWeekW} }))`));
+    eq(futPlaced[0].now, false, "будущая эпоха помечена как текущая");
+    eq(futPlaced[0].anchorTo, 2100, "будущая эпоха якорится не по всей полосе");
+
+    /* Сцена целиком с текущей эпохой: по-прежнему без наложений и внутри. */
+    let clashNow = 0;
+    for (let i = 0; i < withToday.length; i++) {
+      for (let j = i + 1; j < withToday.length; j++) {
+        const a = withToday[i];
+        const b = withToday[j];
+        if (!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)) clashNow++;
+      }
+    }
+    eq(clashNow, 0, `с текущей эпохой подписи налезают: ${clashNow} пар`);
+    ok(withToday.every((p) => p.y >= m.numH - 0.5 && p.y + p.h <= sceneH + 0.5), "с текущей эпохой подпись вылезла за сцену");
+
     /* 6. Сцена с одной эпохой: подпись стоит у её середины, без сдвигов. */
     const one = JSON.parse(w.eval(`JSON.stringify([{ id: "solo", name: "эпоха", color: "c1", from: 0, to: 520 }])`));
     const soloLayout = JSON.parse(w.eval(`JSON.stringify(bandLabelLayout(${JSON.stringify(one)}, ${JSON.stringify(m)}, { x: ${m.gridRight}, width: 140, sceneH: ${sceneH} }))`));
@@ -1487,7 +1538,11 @@ export function register({ test, eq, ok, boot, sleep }) {
     }
     eq(liveClashes, 0, `области наведения подписей налезают: ${liveClashes} пар`);
     /* Старая вертикальная подпись не вернулась. */
-    eq(/rotate\(-90\)/.test(w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`)), false, "подпись эпохи снова вертикальная");
+    const liveHtml = w.eval(`lifeGraphHTML({ mode: "card", cell: 12, today: "2026-12-05" })`);
+    eq(/rotate\(-90\)/.test(liveHtml), false, "подпись эпохи снова вертикальная");
+    /* Пометка «· сейчас» доехала до разметки, и полное имя осталось в title. */
+    ok(/· сейчас/.test(liveHtml), "в разметке нет пометки «сейчас»");
+    ok(/title="Поиск работы"/.test(liveHtml), "полное имя эпохи потерялось из title");
   });
 
   /* ═══════════ §25. ПАЛИТРА ═══════════ */
