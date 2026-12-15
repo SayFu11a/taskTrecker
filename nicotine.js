@@ -10,6 +10,7 @@ const NICOTINE_SLOTS = {
   snack: { label: "Полдник", short: "Полдник" },
   dinner: { label: "Ужин", short: "Ужин" },
   late_dinner: { label: "Поздний ужин", short: "Поздний ужин" },
+  other: { label: "Вне приёма", short: "Вне приёма" },
 };
 const NICOTINE_WEEKS = [
   { from: 1, to: 1, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], week1: { breakfast: 1, lunch: 2, snack: 1, dinner: 2, late_dinner: 2 }, reuse: 1, title: "5 приёмов · разные порции" },
@@ -21,7 +22,15 @@ const NICOTINE_WEEKS = [
   { from: 11, to: 12, active: ["dinner"], reuse: 0, title: "Ужин · без повторов" },
   { from: 13, to: 13, active: [], reuse: 0, title: "План выполнен" },
 ];
-const NICOTINE_EVENT_KINDS = ["dose", "reuse", "ritual_water", "ritual_gum", "ritual_move", "teeth_morning", "teeth_evening"];
+const NICOTINE_EVENT_KINDS = ["dose", "reuse", "ritual_water", "ritual_gum", "ritual_move", "teeth_morning", "teeth_evening", "slip"];
+const NICOTINE_SLIP_OPTIONS = [
+  ["breakfast", "Завтрак"],
+  ["lunch", "Обед"],
+  ["snack", "Полдник"],
+  ["dinner", "Ужин"],
+  ["late_dinner", "Поздний ужин"],
+  ["other", "Вне приёма"],
+];
 const NICOTINE_RITUALS = [
   ["ritual_water", "Прополоскал рот водой"],
   ["ritual_gum", "Жвачка без сахара"],
@@ -30,6 +39,8 @@ const NICOTINE_RITUALS = [
 let nicotineLoadedFor = null;
 let nicotinePlan = null;
 let nicotineEvents = [];
+let nicotineSlips = [];
+let nicotineSlipPickerOpen = false;
 let nicotineBusy = false;
 let nicotineLastDay = "";
 let nicotineErrorTimer = null;
@@ -50,13 +61,6 @@ function nicotineTodayKey() {
 
 function nicotineEscape(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
-function nicotineWeek(startDate, dayKey = nicotineTodayKey()) {
-  const start = new Date(`${startDate}T00:00:00`);
-  const day = new Date(`${dayKey}T00:00:00`);
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(day.getTime())) return 1;
-  return Math.floor((day - start) / 86400000 / 7) + 1;
 }
 
 function nicotineWeekConfig(week) {
@@ -103,10 +107,15 @@ function renderNicotine() {
     return;
   }
   const today = nicotineTodayKey();
-  const week = nicotineWeek(nicotinePlan.start_date, today);
+  const progressState = nicotineProgress(nicotinePlan.start_date, nicotineSlips.map((slip) => slip.day), today);
+  const week = progressState.stage;
+  const attempt = progressState.attempt;
   const config = nicotineWeekConfig(week);
-  const completed = week >= 13;
-  const progress = completed ? 100 : week < 1 ? 0 : Math.min(100, (week / 13) * 100);
+  const completed = progressState.completed;
+  const progress = completed ? 100 : progressState.notStarted ? 0 : Math.min(100, (week / 13) * 100);
+  const dayMonth = (date) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+  const slipTone = progressState.slipsInWindow === 0 ? "is-green" : progressState.slipsInWindow <= NICOTINE_SLIP_LIMIT ? "is-yellow" : "is-red";
+  const weekTitle = progressState.notStarted ? "План ещё не начался" : completed ? "План выполнен" : `Неделя ${week} из 13${attempt > 1 ? " · повтор" : ""}`;
   const order = NICOTINE_CHRONOLOGICAL_ORDER;
   const active = new Set(config.active);
   const rows = order.map((slot) => {
@@ -129,15 +138,19 @@ function renderNicotine() {
   const planRows = Array.from({ length: 13 }, (_, i) => {
     const n = i + 1;
     const w = nicotineWeekConfig(n);
-    const isCurrent = week === n;
-    const dose = n === 1 ? "Завтрак 1 · обед 2 · полдник 1 · ужин 2 · поздний ужин 2" : `${w.active.length} активных · ${w.reuse ? "повтор 1 раз" : "без повтора"}`;
-    return `<div class="nicotine-plan-row ${isCurrent ? "is-current" : ""} ${week > n ? "is-past" : ""}"><b>${n}</b><span>${nicotineEscape(w.title)}</span><small>${dose}</small></div>`;
+    const isCurrent = week === n && !completed && !progressState.notStarted;
+    const stageHistory = progressState.history.filter((entry) => entry.stage === n);
+    const passed = stageHistory.some((entry) => entry.passed) || (completed && n === 13);
+    const attempts = stageHistory.length + (isCurrent ? 1 : 0);
+    const detail = n === 1 ? "Завтрак 1 · обед 2 · полдник 1 · ужин 2 · поздний ужин 2" : `${w.active.length} активных · ${w.reuse ? "повтор 1 раз" : "без повтора"}`;
+    const outcome = passed ? `✓${attempts > 1 ? ` · попыток: ${attempts}` : ""}` : attempts > 1 ? `попыток: ${attempts}` : "";
+    return `<div class="nicotine-plan-row ${isCurrent ? "is-current" : ""} ${passed ? "is-past" : ""}"><b>${n}</b><span>${nicotineEscape(w.title)}</span><small>${detail}${outcome ? ` · ${outcome}` : ""}</small></div>`;
   }).join("");
   root.innerHTML = `
     <header class="nicotine-head"><div><p class="eyebrow">План отказа от никотиновых пакетиков</p><h1>Бросаю никотин</h1></div><label class="nicotine-start">Дата старта <input type="date" id="nicotineStartDate" value="${nicotineEscape(nicotinePlan.start_date)}"></label></header>
-    <section class="card nicotine-today"><div class="nicotine-today-title"><div><p class="eyebrow">Сегодня</p><h2>${completed ? "План выполнен" : `Неделя ${Math.max(1, week)} из 13`}</h2></div><button class="ghost-btn nicotine-undo" type="button" data-nicotine-undo ${nicotineBusy || !nicotineEvents.length ? "disabled" : ""}><span class="nicotine-undo-long">Отменить последнее действие</span><span class="nicotine-undo-short">Отменить</span></button></div>
+    <section class="card nicotine-today"><div class="nicotine-today-title"><div><p class="eyebrow">Сегодня</p><h2>${weekTitle}</h2></div><button class="ghost-btn nicotine-undo" type="button" data-nicotine-undo ${nicotineBusy || !nicotineEvents.length ? "disabled" : ""}><span class="nicotine-undo-long">Отменить последнее действие</span><span class="nicotine-undo-short">Отменить</span></button></div>
       <div class="nicotine-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
-      ${week < 1 ? `<p class="nicotine-note">План начнётся ${nicotineEscape(nicotinePlan.start_date)}.</p>` : completed ? `<p class="nicotine-done">План выполнен. Все слоты выключены.</p>` : `<div class="nicotine-slots">${rows}</div>`}
+      ${progressState.notStarted ? `<p class="nicotine-note">План начнётся ${nicotineEscape(nicotinePlan.start_date)}.</p>` : completed ? `<p class="nicotine-done">План выполнен. Все слоты выключены.</p>` : `<p class="nicotine-slip-status ${slipTone}">Срывы за эту неделю: ${progressState.slipsInWindow} из ${NICOTINE_SLIP_LIMIT} · окно ${dayMonth(progressState.windowStart)}–${dayMonth(progressState.windowEnd)} · попытка ${attempt}${progressState.slipsInWindow > NICOTINE_SLIP_LIMIT ? `<strong>Лимит превышен: эта неделя повторится</strong>` : ""}</p><div class="nicotine-slip-control"><button class="ghost-btn nicotine-slip-toggle" type="button" data-nicotine-slip-toggle ${nicotineBusy ? "disabled" : ""}>${nicotineSlipPickerOpen ? "Закрыть" : "Срыв +1 штука"}</button>${nicotineSlipPickerOpen ? `<div class="nicotine-slip-chips">${NICOTINE_SLIP_OPTIONS.map(([slot, label]) => `<button type="button" class="nicotine-slip-chip" data-nicotine-slip-slot="${slot}" ${nicotineBusy ? "disabled" : ""}>${label}</button>`).join("")}</div>` : ""}</div><div class="nicotine-slots">${rows}</div>`}
     </section>
     <p id="nicotineSaveError" class="nicotine-save-error" role="alert" ${nicotineErrorText ? "" : "hidden"}>${nicotineEscape(nicotineErrorText)}</p>
     <section class="card"><h2>Ритуал после еды</h2><p class="nicotine-note">Отмечай каждый шаг после соответствующего приёма.</p><div class="nicotine-ritual-grid">${ritualRows}</div><h3 class="nicotine-teeth-title">Зубы</h3><div class="nicotine-checks nicotine-teeth">${teeth}</div></section>
@@ -153,12 +166,22 @@ function renderNicotine() {
     });
   });
   root.querySelector("[data-nicotine-undo]").addEventListener("click", nicotineUndoLast);
+  const slipToggle = root.querySelector("[data-nicotine-slip-toggle]");
+  if (slipToggle) slipToggle.addEventListener("click", () => {
+    nicotineSlipPickerOpen = !nicotineSlipPickerOpen;
+    renderNicotine();
+  });
+  root.querySelectorAll("[data-nicotine-slip-slot]").forEach((chip) => chip.addEventListener("click", () => {
+    nicotineSlipPickerOpen = false;
+    nicotineAppend("slip", chip.dataset.nicotineSlipSlot);
+  }));
 }
 
 async function nicotineLoad(force = false) {
   if (!nicotineGoogleUser() || typeof sb === "undefined" || !sb || !session) {
     nicotinePlan = null;
     nicotineEvents = [];
+    nicotineSlips = [];
     nicotineLoadedFor = null;
     renderNicotine();
     return;
@@ -182,14 +205,20 @@ async function nicotineLoad(force = false) {
         nicotinePlan = retry.data;
       }
     }
-    const { data, error } = await sb.from("nicotine_events").select("id,day,slot,kind,created_at").eq("user_id", uid).eq("day", nicotineTodayKey()).order("created_at", { ascending: true });
-    if (error) throw error;
-    nicotineEvents = data || [];
+    const [todayResult, slipsResult] = await Promise.all([
+      sb.from("nicotine_events").select("id,day,slot,kind,created_at").eq("user_id", uid).eq("day", nicotineTodayKey()).order("created_at", { ascending: true }),
+      sb.from("nicotine_events").select("day,slot,created_at").eq("user_id", uid).eq("kind", "slip").gte("day", nicotinePlan.start_date).order("day", { ascending: true }).order("created_at", { ascending: true }),
+    ]);
+    if (todayResult.error) throw todayResult.error;
+    if (slipsResult.error) throw slipsResult.error;
+    nicotineEvents = todayResult.data || [];
+    nicotineSlips = slipsResult.data || [];
     nicotineLoadedFor = uid;
     nicotineLastDay = nicotineTodayKey();
   } catch {
     nicotineLoadedFor = null;
     nicotineEvents = [];
+    nicotineSlips = [];
     const root = nicotineRoot();
     if (root && nicotineGoogleUser()) root.innerHTML = `<div class="card"><h2>Бросаю никотин</h2><p role="alert">Не удалось загрузить данные. Проверь подключение и обнови страницу.</p></div>`;
     return;
@@ -224,7 +253,7 @@ async function nicotineSavePlan(startDate) {
   }
   nicotineClearSaveError();
   nicotinePlan = data;
-  renderNicotine();
+  await nicotineLoad(true);
 }
 
 async function nicotineAppend(kind, slot) {
@@ -258,6 +287,7 @@ async function nicotineUndoLast() {
 function nicotineAuthChanged() {
   nicotinePlan = null;
   nicotineEvents = [];
+  nicotineSlips = [];
   nicotineLoadedFor = null;
   nicotineLastDay = "";
   renderNicotine();
