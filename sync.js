@@ -122,6 +122,7 @@ async function initSync() {
     sb.auth.onAuthStateChange((event, newSession) => {
       session = newSession;
       renderAccount();
+      if (typeof nicotineAuthChanged === "function") nicotineAuthChanged();
       if (typeof renderPushBox === "function") renderPushBox();
       if (event === "SIGNED_IN") {
         /* Supabase присылает SIGNED_IN и при каждом возврате во вкладку,
