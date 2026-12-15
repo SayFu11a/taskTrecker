@@ -1,0 +1,92 @@
+/* Бросаю никотин: мобильная карточка и крупные действия. */
+#panel-nicotine[hidden] { display:none !important; }
+.nicotine-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:12px 0 18px; }
+.nicotine-head h1 { margin:2px 0 0; font-size:clamp(24px,5vw,34px); }
+.nicotine-head .eyebrow,.nicotine-today .eyebrow { margin:0; color:var(--muted,#9aa4b2); font-size:12px; }
+.nicotine-start { display:grid; gap:6px; color:var(--muted,#aab2c0); font-size:13px; }
+.nicotine-start input { min-height:44px; }
+.nicotine-today-title { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.nicotine-today-title h2 { margin:3px 0 10px; }
+.nicotine-progress { height:10px; overflow:hidden; border-radius:99px; background:rgba(255,255,255,.09); margin:6px 0 16px; }
+.nicotine-progress span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#55c991,#8ae6b4); transition:width .2s ease; }
+.nicotine-slots { display:grid; gap:10px; }
+.nicotine-slot { display:grid; grid-template-columns:minmax(100px,1fr) auto auto; align-items:center; gap:10px; padding:12px; border-radius:12px; background:rgba(255,255,255,.035); }
+.nicotine-slot-main { display:grid; gap:4px; }
+.nicotine-slot small,.nicotine-repeat span { color:var(--muted,#aab2c0); font-size:12px; }
+.nicotine-action { min-height:46px; min-width:88px; font-size:15px; }
+.nicotine-repeat { display:grid; justify-items:center; gap:5px; }
+.nicotine-repeat .ghost-btn { min-height:42px; min-width:82px; }
+.nicotine-slot.is-off { color:var(--muted,#8e98a7); opacity:.52; grid-template-columns:1fr auto; }
+.nicotine-slot.is-off small { display:block; margin-top:4px; }
+.nicotine-slot-off { font-size:20px; }
+.nicotine-undo { min-height:42px; white-space:normal; }
+.nicotine-note { margin:6px 0 12px; color:var(--muted,#aab2c0); font-size:13px; }
+.nicotine-done { color:#8ae6b4; font-weight:700; }
+.nicotine-ritual-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+.nicotine-ritual-slot { padding:12px; border-radius:12px; background:rgba(255,255,255,.035); }
+.nicotine-ritual-slot h3,.nicotine-teeth-title { margin:0 0 8px; font-size:15px; }
+.nicotine-checks { display:grid; gap:8px; }
+.nicotine-check { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,.035); cursor:pointer; }
+.nicotine-check input { width:20px; height:20px; accent-color:#68d59b; flex:0 0 auto; }
+.nicotine-check.is-checked span { color:#8ae6b4; }
+.nicotine-teeth-title { margin-top:18px; }
+.nicotine-teeth { grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); }
+.nicotine-plan-list { display:grid; gap:5px; }
+.nicotine-plan-row { display:grid; grid-template-columns:38px minmax(120px,1fr) minmax(160px,auto); align-items:center; gap:10px; padding:9px 10px; border-radius:9px; background:rgba(255,255,255,.025); }
+.nicotine-plan-row > b { display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:rgba(255,255,255,.08); }
+.nicotine-plan-row span { font-size:13px; }
+.nicotine-plan-row small { color:var(--muted,#aab2c0); text-align:right; }
+.nicotine-plan-row.is-current { outline:2px solid #68d59b; background:rgba(104,213,155,.09); }
+.nicotine-plan-row.is-past { opacity:.58; }
+.nicotine-locked { max-width:620px; margin:20px auto; }
+@media (max-width:620px) {
+  .nicotine-head { align-items:stretch; flex-direction:column; }
+  .nicotine-start { grid-template-columns:1fr; }
+  .nicotine-today-title { align-items:flex-start; flex-direction:column; }
+  .nicotine-slot { grid-template-columns:minmax(0,1fr) auto; }
+  .nicotine-slot-main { grid-column:1 / 2; }
+  .nicotine-repeat { grid-column:2; grid-row:1 / span 2; }
+  .nicotine-slot > .nicotine-action { grid-column:1; grid-row:2; justify-self:start; }
+  .nicotine-plan-row { grid-template-columns:34px 1fr; }
+  .nicotine-plan-row small { grid-column:2; text-align:left; }
+}
+
+/* Дополнительные состояния и компактная отмена. */
+.nicotine-today-title { flex-wrap:wrap; min-width:0; }
+.nicotine-today-title > div { min-width:0; }
+.nicotine-undo { width:auto; height:auto; min-width:0; max-width:100%; flex:0 1 auto; padding:9px 12px; white-space:nowrap; font-size:13px; line-height:1.2; }
+.nicotine-undo-short { display:none; }
+#panel-nicotine .nicotine-action:disabled,
+#panel-nicotine .ghost-btn:disabled {
+  opacity:.45;
+  cursor:not-allowed;
+  filter:none;
+  transform:none;
+  box-shadow:none;
+}
+#panel-nicotine .nicotine-action:disabled:hover {
+  filter:none;
+  transform:none;
+  box-shadow:none;
+  background:var(--accent);
+  border-color:transparent;
+}
+#panel-nicotine .ghost-btn:disabled:hover {
+  filter:none;
+  transform:none;
+  box-shadow:none;
+  background:rgba(255,255,255,.05);
+  border-color:var(--line);
+}
+#panel-nicotine .nicotine-action[data-logged="true"]:disabled,
+#panel-nicotine .nicotine-action[data-logged="true"]:disabled:hover {
+  opacity:.82;
+  color:#092015;
+  background:#68d59b;
+}
+.nicotine-save-error { margin:8px 4px 14px; color:#ff9b9b; font-size:14px; }
+@media (max-width:620px) {
+  .nicotine-undo-long { display:none; }
+  .nicotine-undo-short { display:inline; }
+  .nicotine-undo { align-self:flex-start; }
+}

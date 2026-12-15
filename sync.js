@@ -7,10 +7,16 @@ const SUPABASE_ANON_KEY = "sb_publishable_iYTOoi7jGnBydA4yfbdivA_IWUs-PDb"; // a
 
 const SYNC_PENDING_KEY = "vp-tracker-pending";
 
-/* Куда Google возвращает после входа. Должно совпадать с Site URL в Supabase
-   (Authentication → URL Configuration), иначе человека уводит на localhost.
-   Пусто — берём текущий адрес страницы. */
+/* Production остаётся основным URL. Для Vercel Preview используем тот же
+   origin, где начат вход; wildcard для этого домена добавлен в Supabase
+   Authentication → URL Configuration → Redirect URLs. */
 const APP_URL = "https://profession-tracker.vercel.app/";
+
+function oauthRedirectUrl() {
+  const host = window.location.hostname;
+  const previewHost = host.endsWith(".vercel.app") && host !== "profession-tracker.vercel.app";
+  return previewHost ? window.location.origin + window.location.pathname : APP_URL;
+}
 
 let sb = null; // клиент
 let session = null;
@@ -122,6 +128,7 @@ async function initSync() {
     sb.auth.onAuthStateChange((event, newSession) => {
       session = newSession;
       renderAccount();
+      if (typeof nicotineAuthChanged === "function") nicotineAuthChanged();
       if (typeof renderPushBox === "function") renderPushBox();
       if (event === "SIGNED_IN") {
         /* Supabase присылает SIGNED_IN и при каждом возврате во вкладку,
@@ -176,9 +183,9 @@ async function signInWithGoogle() {
     return;
   }
 
-  /* Явный адрес возврата. Без него Supabase подставляет Site URL,
-     а он по умолчанию localhost:3000 — вход «проходит» и уводит в никуда. */
-  const redirectTo = APP_URL || window.location.origin + window.location.pathname;
+  /* Vercel Preview должен вернуться в тот же deployment, а production —
+     на основной домен из APP_URL. */
+  const redirectTo = oauthRedirectUrl();
 
   const { error } = await sb.auth.signInWithOAuth({
     provider: "google",
