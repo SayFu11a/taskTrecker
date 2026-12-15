@@ -90,3 +90,20 @@
   .nicotine-undo-short { display:inline; }
   .nicotine-undo { align-self:flex-start; }
 }
+
+/* Срывы — нейтральная отметка и ясный статус окна. */
+.nicotine-slip-status { margin:4px 0 14px; padding:11px 12px; border-radius:10px; font-size:14px; line-height:1.45; }
+.nicotine-slip-status.is-green { color:#8ae6b4; background:rgba(104,213,155,.09); }
+.nicotine-slip-status.is-yellow { color:#f2d47b; background:rgba(242,212,123,.10); }
+.nicotine-slip-status.is-red { color:#ffaaaa; background:rgba(255,126,126,.11); }
+.nicotine-slip-status strong { display:block; margin-top:4px; font-size:13px; font-weight:700; }
+.nicotine-slip-control { display:grid; gap:10px; margin-bottom:14px; }
+.nicotine-slip-toggle { width:auto; height:auto; justify-self:start; min-height:44px; padding:9px 14px; font-size:14px; font-weight:700; }
+.nicotine-slip-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.nicotine-slip-chip { min-height:42px; padding:8px 14px; border:1px solid var(--line); border-radius:999px; background:rgba(255,255,255,.06); color:var(--text); font:inherit; cursor:pointer; }
+.nicotine-slip-chip:hover { background:rgba(255,255,255,.12); }
+.nicotine-slip-chip:disabled { opacity:.45; cursor:not-allowed; }
+@media (max-width:620px) {
+  .nicotine-slip-chips { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .nicotine-slip-chip { min-width:0; padding-inline:8px; }
+}
