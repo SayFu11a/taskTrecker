@@ -3,6 +3,7 @@
    никакое состояние здоровья не сохраняется в localStorage/аналитику/логи. */
 
 const NICOTINE_SLOT_ORDER = ["breakfast", "snack", "late_dinner", "lunch", "dinner"];
+const NICOTINE_CHRONOLOGICAL_ORDER = ["breakfast", "lunch", "snack", "dinner", "late_dinner"];
 const NICOTINE_SLOTS = {
   breakfast: { label: "Завтрак", short: "Завтрак" },
   lunch: { label: "Обед", short: "Обед" },
@@ -11,7 +12,8 @@ const NICOTINE_SLOTS = {
   late_dinner: { label: "Поздний ужин", short: "Поздний ужин" },
 };
 const NICOTINE_WEEKS = [
-  { from: 1, to: 2, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], week1: { breakfast: 1, lunch: 2, snack: 1, dinner: 2, late_dinner: 2 }, reuse: 1, title: "5 приёмов · неделя 1: индивидуальные порции, неделя 2: по 1" },
+  { from: 1, to: 1, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], week1: { breakfast: 1, lunch: 2, snack: 1, dinner: 2, late_dinner: 2 }, reuse: 1, title: "5 приёмов · разные порции" },
+  { from: 2, to: 2, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], reuse: 1, title: "5 приёмов · по 1 штуке" },
   { from: 3, to: 4, active: ["lunch", "snack", "dinner", "late_dinner"], reuse: 1, title: "4 приёма · без завтрака" },
   { from: 5, to: 6, active: ["lunch", "dinner", "late_dinner"], reuse: 1, title: "3 приёма · без полдника" },
   { from: 7, to: 8, active: ["lunch", "dinner"], reuse: 1, title: "2 приёма · обед и ужин" },
@@ -30,6 +32,8 @@ let nicotinePlan = null;
 let nicotineEvents = [];
 let nicotineBusy = false;
 let nicotineLastDay = "";
+let nicotineErrorTimer = null;
+let nicotineErrorText = "";
 
 function nicotineGoogleUser() {
   if (typeof session === "undefined" || !session || !session.user) return false;
@@ -102,8 +106,8 @@ function renderNicotine() {
   const week = nicotineWeek(nicotinePlan.start_date, today);
   const config = nicotineWeekConfig(week);
   const completed = week >= 13;
-  const progress = completed ? 100 : Math.max(0, Math.min(100, ((week - 1) / 13) * 100));
-  const order = Array.isArray(nicotinePlan.slot_order) && nicotinePlan.slot_order.length === 5 ? nicotinePlan.slot_order : NICOTINE_SLOT_ORDER;
+  const progress = completed ? 100 : week < 1 ? 0 : Math.min(100, (week / 13) * 100);
+  const order = NICOTINE_CHRONOLOGICAL_ORDER;
   const active = new Set(config.active);
   const rows = order.map((slot) => {
     const count = nicotineDoseCount(week, slot);
@@ -112,7 +116,7 @@ function renderNicotine() {
     const reuseLimit = config.reuse;
     if (!active.has(slot)) return `<div class="nicotine-slot is-off"><div><b>${NICOTINE_SLOTS[slot].label}</b><small>не вкидаю</small></div><span class="nicotine-slot-off">—</span></div>`;
     const maxReuses = reuseLimit;
-    return `<article class="nicotine-slot"><div class="nicotine-slot-main"><b>${NICOTINE_SLOTS[slot].label}</b><small>${count} ${count === 1 ? "штука" : "штуки"} за приём</small></div><button class="primary-btn nicotine-action" type="button" data-nicotine-event="dose" data-slot="${slot}" ${nicotineBusy || doses > 0 ? "disabled" : ""}>${doses ? "Вкинул ✓" : "Вкинул"}</button><div class="nicotine-repeat"><span>Повтор ${reuses}/${maxReuses}</span><button class="ghost-btn nicotine-action" type="button" data-nicotine-event="reuse" data-slot="${slot}" ${nicotineBusy || !doses || reuseLimit === 0 || reuses >= maxReuses ? "disabled" : ""}>Повтор</button></div></article>`;
+    return `<article class="nicotine-slot"><div class="nicotine-slot-main"><b>${NICOTINE_SLOTS[slot].label}</b><small>${count} ${count === 1 ? "штука" : "штуки"} за приём</small></div><button class="primary-btn nicotine-action" type="button" data-nicotine-event="dose" data-slot="${slot}" data-logged="${doses > 0 ? "true" : "false"}" ${nicotineBusy || doses > 0 ? "disabled" : ""}>${doses ? "Вкинул ✓" : "Вкинул"}</button><div class="nicotine-repeat"><span>Повтор ${reuses}/${maxReuses}</span><button class="ghost-btn nicotine-action" type="button" data-nicotine-event="reuse" data-slot="${slot}" ${nicotineBusy || !doses || reuseLimit === 0 || reuses >= maxReuses ? "disabled" : ""}>Повтор</button></div></article>`;
   }).join("");
   const ritualRows = order.map((slot) => `<section class="nicotine-ritual-slot"><h3>${NICOTINE_SLOTS[slot].label}</h3><div class="nicotine-checks">${NICOTINE_RITUALS.map(([kind, label]) => {
     const checked = nicotineCount(slot, kind) > 0;
@@ -126,15 +130,16 @@ function renderNicotine() {
     const n = i + 1;
     const w = nicotineWeekConfig(n);
     const isCurrent = week === n;
-    const dose = n === 1 ? "Завтрак 1 · обед 2 · полдник 1 · ужин 2 · поздний ужин 2" : "По 1 штуке на активный приём";
-    return `<div class="nicotine-plan-row ${isCurrent ? "is-current" : ""} ${week > n ? "is-past" : ""}"><b>${n}</b><span>${nicotineEscape(w.title)}</span><small>${n === 1 ? dose : `${w.active.length} активных · ${w.reuse ? "повтор 1 раз" : "без повтора"}`}</small></div>`;
+    const dose = n === 1 ? "Завтрак 1 · обед 2 · полдник 1 · ужин 2 · поздний ужин 2" : `${w.active.length} активных · ${w.reuse ? "повтор 1 раз" : "без повтора"}`;
+    return `<div class="nicotine-plan-row ${isCurrent ? "is-current" : ""} ${week > n ? "is-past" : ""}"><b>${n}</b><span>${nicotineEscape(w.title)}</span><small>${dose}</small></div>`;
   }).join("");
   root.innerHTML = `
     <header class="nicotine-head"><div><p class="eyebrow">План отказа от никотиновых пакетиков</p><h1>Бросаю никотин</h1></div><label class="nicotine-start">Дата старта <input type="date" id="nicotineStartDate" value="${nicotineEscape(nicotinePlan.start_date)}"></label></header>
-    <section class="card nicotine-today"><div class="nicotine-today-title"><div><p class="eyebrow">Сегодня</p><h2>${completed ? "План выполнен" : `Неделя ${Math.max(1, week)} из 13`}</h2></div><button class="ghost-btn nicotine-undo" type="button" data-nicotine-undo ${nicotineBusy || !nicotineEvents.length ? "disabled" : ""}>Отменить последнее действие</button></div>
+    <section class="card nicotine-today"><div class="nicotine-today-title"><div><p class="eyebrow">Сегодня</p><h2>${completed ? "План выполнен" : `Неделя ${Math.max(1, week)} из 13`}</h2></div><button class="ghost-btn nicotine-undo" type="button" data-nicotine-undo ${nicotineBusy || !nicotineEvents.length ? "disabled" : ""}><span class="nicotine-undo-long">Отменить последнее действие</span><span class="nicotine-undo-short">Отменить</span></button></div>
       <div class="nicotine-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
       ${week < 1 ? `<p class="nicotine-note">План начнётся ${nicotineEscape(nicotinePlan.start_date)}.</p>` : completed ? `<p class="nicotine-done">План выполнен. Все слоты выключены.</p>` : `<div class="nicotine-slots">${rows}</div>`}
     </section>
+    <p id="nicotineSaveError" class="nicotine-save-error" role="alert" ${nicotineErrorText ? "" : "hidden"}>${nicotineEscape(nicotineErrorText)}</p>
     <section class="card"><h2>Ритуал после еды</h2><p class="nicotine-note">Отмечай каждый шаг после соответствующего приёма.</p><div class="nicotine-ritual-grid">${ritualRows}</div><h3 class="nicotine-teeth-title">Зубы</h3><div class="nicotine-checks nicotine-teeth">${teeth}</div></section>
     <section class="card"><h2>План недель</h2><div class="nicotine-plan-list">${planRows}</div></section>`;
   const startInput = document.getElementById("nicotineStartDate");
@@ -192,10 +197,32 @@ async function nicotineLoad(force = false) {
   renderNicotine();
 }
 
+function nicotineShowSaveError() {
+  nicotineErrorText = "Не удалось сохранить, попробуй ещё раз";
+  if (nicotineErrorTimer) clearTimeout(nicotineErrorTimer);
+  renderNicotine();
+  nicotineErrorTimer = setTimeout(() => {
+    nicotineErrorText = "";
+    const alert = document.getElementById("nicotineSaveError");
+    if (alert) alert.hidden = true;
+    nicotineErrorTimer = null;
+  }, 4000);
+}
+
+function nicotineClearSaveError() {
+  nicotineErrorText = "";
+  if (nicotineErrorTimer) clearTimeout(nicotineErrorTimer);
+  nicotineErrorTimer = null;
+}
+
 async function nicotineSavePlan(startDate) {
   if (!nicotineGoogleUser() || !sb || !session) return;
   const { data, error } = await sb.from("nicotine_plan").upsert({ user_id: session.user.id, start_date: startDate, slot_order: nicotinePlan.slot_order || NICOTINE_SLOT_ORDER }, { onConflict: "user_id" }).select("user_id,start_date,slot_order").single();
-  if (error) return;
+  if (error) {
+    nicotineShowSaveError();
+    return;
+  }
+  nicotineClearSaveError();
   nicotinePlan = data;
   renderNicotine();
 }
@@ -206,6 +233,8 @@ async function nicotineAppend(kind, slot) {
   renderNicotine();
   const { error } = await sb.from("nicotine_events").insert({ user_id: session.user.id, day: nicotineTodayKey(), slot, kind });
   nicotineBusy = false;
+  if (error && error.code !== "23505") nicotineShowSaveError();
+  else nicotineClearSaveError();
   await nicotineLoad(true);
 }
 
@@ -214,11 +243,15 @@ async function nicotineUndoLast() {
   nicotineBusy = true;
   const root = nicotineRoot();
   if (root) root.querySelectorAll("button,input").forEach((el) => { el.disabled = true; });
-  const { data, error } = await sb.from("nicotine_events").select("id").eq("user_id", session.user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (!error && data) {
-    await sb.from("nicotine_events").delete().eq("user_id", session.user.id).eq("id", data.id);
+  const { data, error } = await sb.from("nicotine_events").select("id").eq("user_id", session.user.id).eq("day", nicotineTodayKey()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let saveError = error;
+  if (!saveError && data) {
+    const result = await sb.from("nicotine_events").delete().eq("user_id", session.user.id).eq("id", data.id);
+    saveError = result.error;
   }
   nicotineBusy = false;
+  if (saveError) nicotineShowSaveError();
+  else nicotineClearSaveError();
   await nicotineLoad(true);
 }
 

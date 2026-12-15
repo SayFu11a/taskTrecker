@@ -50,3 +50,37 @@
   .nicotine-plan-row { grid-template-columns:34px 1fr; }
   .nicotine-plan-row small { grid-column:2; text-align:left; }
 }
+
+/* Дополнительные состояния и компактная отмена. */
+.nicotine-today-title { flex-wrap:wrap; min-width:0; }
+.nicotine-today-title > div { min-width:0; }
+.nicotine-undo { width:auto; height:auto; min-width:0; max-width:100%; flex:0 1 auto; padding:9px 12px; white-space:nowrap; font-size:13px; line-height:1.2; }
+.nicotine-undo-short { display:none; }
+#panel-nicotine .nicotine-action:disabled,
+#panel-nicotine .ghost-btn:disabled {
+  opacity:.45;
+  cursor:not-allowed;
+  filter:none;
+  transform:none;
+  box-shadow:none;
+}
+#panel-nicotine .nicotine-action:disabled:hover,
+#panel-nicotine .ghost-btn:disabled:hover {
+  filter:none;
+  transform:none;
+  box-shadow:none;
+  background:rgba(255,255,255,.05);
+  border-color:var(--line);
+}
+#panel-nicotine .nicotine-action[data-logged="true"]:disabled,
+#panel-nicotine .nicotine-action[data-logged="true"]:disabled:hover {
+  opacity:.82;
+  color:#092015;
+  background:#68d59b;
+}
+.nicotine-save-error { margin:8px 4px 14px; color:#ff9b9b; font-size:14px; }
+@media (max-width:620px) {
+  .nicotine-undo-long { display:none; }
+  .nicotine-undo-short { display:inline; }
+  .nicotine-undo { align-self:flex-start; }
+}
