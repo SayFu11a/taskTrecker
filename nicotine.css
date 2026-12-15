@@ -64,7 +64,13 @@
   transform:none;
   box-shadow:none;
 }
-#panel-nicotine .nicotine-action:disabled:hover,
+#panel-nicotine .nicotine-action:disabled:hover {
+  filter:none;
+  transform:none;
+  box-shadow:none;
+  background:var(--accent);
+  border-color:transparent;
+}
 #panel-nicotine .ghost-btn:disabled:hover {
   filter:none;
   transform:none;
