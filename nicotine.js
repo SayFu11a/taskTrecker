@@ -63,6 +63,30 @@ function nicotineEscape(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+function nicotineDaysWord(count) {
+  const abs = Math.abs(count);
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 === 1 && mod100 !== 11) return "день";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "дня";
+  return "дней";
+}
+
+function nicotineFormatFinishDate(dateKey) {
+  const ordinal = typeof nicotineDateOrdinal === "function" ? nicotineDateOrdinal(dateKey) : null;
+  if (ordinal === null) return String(dateKey || "");
+  const formatted = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(ordinal));
+  return formatted.replace(/\s*г\.$/, "");
+}
+
+function nicotineFinishText(progressState) {
+  const finish = nicotineFormatFinishDate(progressState.finishDate);
+  if (progressState.completed) return `План выполнен ${finish}`;
+  const days = progressState.daysToFinish;
+  const repeatsPart = progressState.repeats > 0 ? ` · с учётом повторов: ${progressState.repeats} (+${progressState.repeats * 7} ${nicotineDaysWord(progressState.repeats * 7)})` : "";
+  return `Финиш: ${finish} · осталось ${days} ${nicotineDaysWord(days)}${repeatsPart}`;
+}
+
 function nicotineWeekConfig(week) {
   return NICOTINE_WEEKS.find((w) => week >= w.from && week <= w.to) || NICOTINE_WEEKS[NICOTINE_WEEKS.length - 1];
 }
@@ -150,11 +174,12 @@ function renderNicotine() {
     <header class="nicotine-head"><div><p class="eyebrow">План отказа от никотиновых пакетиков</p><h1>Бросаю никотин</h1></div><label class="nicotine-start">Дата старта <input type="date" id="nicotineStartDate" value="${nicotineEscape(nicotinePlan.start_date)}"></label></header>
     <section class="card nicotine-today"><div class="nicotine-today-title"><div><p class="eyebrow">Сегодня</p><h2>${weekTitle}</h2></div><button class="ghost-btn nicotine-undo" type="button" data-nicotine-undo ${nicotineBusy || !nicotineEvents.length ? "disabled" : ""}><span class="nicotine-undo-long">Отменить последнее действие</span><span class="nicotine-undo-short">Отменить</span></button></div>
       <div class="nicotine-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
+      <p class="nicotine-finish">${nicotineEscape(nicotineFinishText(progressState))}</p>
       ${progressState.notStarted ? `<p class="nicotine-note">План начнётся ${nicotineEscape(nicotinePlan.start_date)}.</p>` : completed ? `<p class="nicotine-done">План выполнен. Все слоты выключены.</p>` : `<p class="nicotine-slip-status ${slipTone}">Срывы за эту неделю: ${progressState.slipsInWindow} из ${NICOTINE_SLIP_LIMIT} · окно ${dayMonth(progressState.windowStart)}–${dayMonth(progressState.windowEnd)} · попытка ${attempt}${progressState.slipsInWindow > NICOTINE_SLIP_LIMIT ? `<strong>Лимит превышен: эта неделя повторится</strong>` : ""}</p><div class="nicotine-slip-control"><button class="ghost-btn nicotine-slip-toggle" type="button" data-nicotine-slip-toggle ${nicotineBusy ? "disabled" : ""}>${nicotineSlipPickerOpen ? "Закрыть" : "Срыв +1 штука"}</button>${nicotineSlipPickerOpen ? `<div class="nicotine-slip-chips">${NICOTINE_SLIP_OPTIONS.map(([slot, label]) => `<button type="button" class="nicotine-slip-chip" data-nicotine-slip-slot="${slot}" ${nicotineBusy ? "disabled" : ""}>${label}</button>`).join("")}</div>` : ""}</div><div class="nicotine-slots">${rows}</div>`}
     </section>
     <p id="nicotineSaveError" class="nicotine-save-error" role="alert" ${nicotineErrorText ? "" : "hidden"}>${nicotineEscape(nicotineErrorText)}</p>
     <section class="card"><h2>Ритуал после еды</h2><p class="nicotine-note">Отмечай каждый шаг после соответствующего приёма.</p><div class="nicotine-ritual-grid">${ritualRows}</div><h3 class="nicotine-teeth-title">Зубы</h3><div class="nicotine-checks nicotine-teeth">${teeth}</div></section>
-    <section class="card"><h2>План недель</h2><div class="nicotine-plan-list">${planRows}</div></section>`;
+    <section class="card"><h2>План недель</h2><div class="nicotine-plan-list">${planRows}</div><p class="nicotine-finish nicotine-plan-finish">${nicotineEscape(nicotineFinishText(progressState))}</p></section>`;
   const startInput = document.getElementById("nicotineStartDate");
   startInput.addEventListener("change", () => { if (startInput.value) nicotineSavePlan(startInput.value); });
   root.querySelectorAll("[data-nicotine-event]").forEach((el) => {
