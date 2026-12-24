@@ -91,6 +91,13 @@
   .nicotine-undo { align-self:flex-start; }
 }
 
+/* Дата финиша с учётом повторов. */
+.nicotine-finish { margin:0 0 14px; font-size:14px; line-height:1.45; overflow-wrap:anywhere; }
+.nicotine-plan-finish { margin:12px 0 0; }
+@media (max-width:620px) {
+  .nicotine-finish { font-size:13px; }
+}
+
 /* Срывы — нейтральная отметка и ясный статус окна. */
 .nicotine-slip-status { margin:4px 0 14px; padding:11px 12px; border-radius:10px; font-size:14px; line-height:1.45; }
 .nicotine-slip-status.is-green { color:#8ae6b4; background:rgba(104,213,155,.09); }

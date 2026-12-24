@@ -19,6 +19,17 @@ function nicotineDateKey(ordinal) {
   return new Date(ordinal).toISOString().slice(0, 10);
 }
 
+function nicotineFinishInfo(windowEnd, stage, slipsInWindow, history, currentDay) {
+  const willRepeat = slipsInWindow > NICOTINE_SLIP_LIMIT;
+  const finishOrdinal = windowEnd + ((12 - stage) + (willRepeat ? 1 : 0)) * 7 * NICOTINE_DAY_MS + NICOTINE_DAY_MS;
+  const repeats = history.filter((entry) => !entry.passed).length + (willRepeat ? 1 : 0);
+  return {
+    finishDate: nicotineDateKey(finishOrdinal),
+    daysToFinish: Math.round((finishOrdinal - currentDay) / NICOTINE_DAY_MS),
+    repeats,
+  };
+}
+
 function nicotineProgress(startDate, slipDays, today) {
   const start = nicotineDateOrdinal(startDate);
   const currentDay = nicotineDateOrdinal(today);
@@ -43,6 +54,7 @@ function nicotineProgress(startDate, slipDays, today) {
       history,
       completed: false,
       notStarted: true,
+      ...nicotineFinishInfo(windowEnd, stage, 0, history, currentDay),
     };
   }
 
@@ -59,6 +71,7 @@ function nicotineProgress(startDate, slipDays, today) {
         history,
         completed: false,
         notStarted: false,
+        ...nicotineFinishInfo(windowEnd, stage, slipsInWindow, history, currentDay),
       };
     }
 
@@ -92,5 +105,8 @@ function nicotineProgress(startDate, slipDays, today) {
     history,
     completed: true,
     notStarted: false,
+    finishDate: nicotineDateKey(windowStart),
+    daysToFinish: 0,
+    repeats: history.filter((entry) => !entry.passed).length,
   };
 }
