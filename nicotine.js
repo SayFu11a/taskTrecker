@@ -147,7 +147,7 @@ function renderNicotine() {
     const doses = nicotineCount(slot, "dose");
     const reuses = nicotineCount(slot, "reuse");
     const reuseLimit = config.reuse;
-    if (!active.has(slot)) return `<div class="nicotine-slot is-off"><div><b>${NICOTINE_SLOTS[slot].label}</b><small>не вкидаю</small></div><span class="nicotine-slot-off">—</span></div>`;
+    if (!active.has(slot)) return `<div class="nicotine-slot is-off"><div><b>${NICOTINE_SLOTS[slot].label}</b><small>не вкидываю</small></div><span class="nicotine-slot-off">—</span></div>`;
     const maxReuses = reuseLimit;
     return `<article class="nicotine-slot"><div class="nicotine-slot-main"><b>${NICOTINE_SLOTS[slot].label}</b><small>${count} ${count === 1 ? "штука" : "штуки"} за приём</small></div><button class="primary-btn nicotine-action" type="button" data-nicotine-event="dose" data-slot="${slot}" data-logged="${doses > 0 ? "true" : "false"}" ${nicotineBusy || doses > 0 ? "disabled" : ""}>${doses ? "Вкинул ✓" : "Вкинул"}</button><div class="nicotine-repeat"><span>Повтор ${reuses}/${maxReuses}</span><button class="ghost-btn nicotine-action" type="button" data-nicotine-event="reuse" data-slot="${slot}" ${nicotineBusy || !doses || reuseLimit === 0 || reuses >= maxReuses ? "disabled" : ""}>Повтор</button></div></article>`;
   }).join("");
