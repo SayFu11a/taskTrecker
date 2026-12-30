@@ -2,7 +2,7 @@
    События только добавляются. Счётчики всегда вычисляются из строк сервера;
    никакое состояние здоровья не сохраняется в localStorage/аналитику/логи. */
 
-const NICOTINE_SLOT_ORDER = ["breakfast", "snack", "late_dinner", "lunch", "dinner"];
+const NICOTINE_SLOT_ORDER = ["snack", "late_dinner", "breakfast", "lunch", "dinner"];
 const NICOTINE_CHRONOLOGICAL_ORDER = ["breakfast", "lunch", "snack", "dinner", "late_dinner"];
 const NICOTINE_SLOTS = {
   breakfast: { label: "Завтрак", short: "Завтрак" },
@@ -15,8 +15,8 @@ const NICOTINE_SLOTS = {
 const NICOTINE_WEEKS = [
   { from: 1, to: 1, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], week1: { breakfast: 1, lunch: 2, snack: 1, dinner: 2, late_dinner: 2 }, reuse: 1, title: "5 приёмов · разные порции" },
   { from: 2, to: 2, active: ["breakfast", "lunch", "snack", "dinner", "late_dinner"], reuse: 1, title: "5 приёмов · по 1 штуке" },
-  { from: 3, to: 4, active: ["lunch", "snack", "dinner", "late_dinner"], reuse: 1, title: "4 приёма · без завтрака" },
-  { from: 5, to: 6, active: ["lunch", "dinner", "late_dinner"], reuse: 1, title: "3 приёма · без полдника" },
+  { from: 3, to: 4, active: ["breakfast", "lunch", "dinner", "late_dinner"], reuse: 1, title: "4 приёма · без полдника" },
+  { from: 5, to: 6, active: ["breakfast", "lunch", "dinner"], reuse: 1, title: "3 приёма · без позднего ужина" },
   { from: 7, to: 8, active: ["lunch", "dinner"], reuse: 1, title: "2 приёма · обед и ужин" },
   { from: 9, to: 10, active: ["dinner"], reuse: 1, title: "1 приём · ужин" },
   { from: 11, to: 12, active: ["dinner"], reuse: 0, title: "Ужин · без повторов" },
